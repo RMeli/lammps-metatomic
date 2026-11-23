@@ -7,32 +7,6 @@ if (BUILD_OMP AND APPLE)
     )
 endif()
 
-# Bring the `torch` target in scope to allow evaluation
-# of cmake generator expression from `metatensor_torch`
-find_package(Torch REQUIRED)
-
-# The caffe2::mkl target contains MKL_INCLUDE_DIR in it's
-# INTERFACE_INCLUDE_DIRECTORIES even if MKL was not found, causing a build
-# failure with "Imported target "torch" includes non-existent path" down the
-# line. This code removes the missing path from INTERFACE_INCLUDE_DIRECTORIES,
-# allowing the build to continue further.
-if (TARGET caffe2::mkl)
-    get_target_property(CAFFE2_MKL_INCLUDE_DIRECTORIES caffe2::mkl INTERFACE_INCLUDE_DIRECTORIES)
-    set(MKL_INCLUDE_DIR_NOTFOUND "")
-    foreach(_include_dir_ ${CAFFE2_MKL_INCLUDE_DIRECTORIES})
-        if ("${_include_dir_}" MATCHES "MKL_INCLUDE_DIR-NOTFOUND")
-            set(MKL_INCLUDE_DIR_NOTFOUND "${_include_dir_}")
-        endif()
-    endforeach()
-
-    if (NOT "${MKL_INCLUDE_DIR_NOTFOUND}" STREQUAL "")
-        list(REMOVE_ITEM CAFFE2_MKL_INCLUDE_DIRECTORIES "${MKL_INCLUDE_DIR_NOTFOUND}")
-    endif()
-    set_target_properties(caffe2::mkl PROPERTIES
-        INTERFACE_INCLUDE_DIRECTORIES "${CAFFE2_MKL_INCLUDE_DIRECTORIES}"
-    )
-endif()
-
 ################ definition of metatensor and metatomic targets ################
 
 set(METATENSOR_CORE_VERSION "0.2.3")
@@ -89,15 +63,15 @@ if (DOWNLOAD_METATOMIC)
 
     set(URL_BASE "https://github.com/metatensor/metatomic/releases/download")
     FetchContent_Declare(metatomic
-        URL ${URL_BASE}/metatomic-v${METATOMIC_TORCH_VERSION}/metatomic-cxx-${METATOMIC_TORCH_VERSION}.tar.gz
-        URL_HASH SHA256=${METATOMIC_TORCH_SHA256}
+        URL ${URL_BASE}/metatomic-v${METATOMIC_VERSION}/metatomic-cxx-${METATOMIC_VERSION}.tar.gz
+        URL_HASH SHA256=${METATOMIC_SHA256}
     )
 
-    message(STATUS "Fetching metatomic v${METATOMIC_TORCH_VERSION} from github")
+    message(STATUS "Fetching metatomic v${METATOMIC_VERSION} from github")
     FetchContent_MakeAvailable(metatomic)
 else()
-    # make sure to fail the configuration if cmake can not find metatomic-torch
-    find_package(metatomic ${METATOMIC_TORCH_VERSION} REQUIRED)
+    # make sure to fail the configuration if cmake can not find metatomic
+    find_package(metatomic ${METATOMIC_VERSION} REQUIRED)
 endif()
 
 

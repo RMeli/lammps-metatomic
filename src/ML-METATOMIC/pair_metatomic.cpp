@@ -50,7 +50,7 @@ namespace nlohmann = ::nlohmann_lmp;
 using namespace LAMMPS_NS;
 
 // Keyword recognized by "pair_style metatomic"
-// Used for parsin options (as key-value pairs)
+// Used for parsing options (as key-value pairs)
 static bool is_pair_style_metatomic_keyword(const char* word) {
     static const char* keywords[] = {
         "check_consistency", "non_conservative", "extensions", "device",
@@ -652,7 +652,7 @@ void PairMetatomic::compute(int eflag, int vflag) {
                 const auto& mta_to_lmp = this->system_adaptor->mta_to_lmp;
                 const auto* raw = values.data();
                 for (size_t i=0; i<samples.count(); i++) {
-                    auto atom_i = mta_to_lmp[raw[i]];
+                    auto atom_i = mta_to_lmp[i];
                     eatom[atom_i] += this->scale * raw[i];
                 }
             }

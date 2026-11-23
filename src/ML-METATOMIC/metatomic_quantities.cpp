@@ -28,7 +28,7 @@ const std::map<std::string, std::map<std::string, std::string>> metatomic_unit_m
         {"micro", "pg"},
         {"nano", "ag"}
     }},
-    {"position", {
+    {"position", {  // is called "distance" in LAMMPS documentation
         {"real", "A"},
         {"metal", "A"},
         {"si", "m"},
@@ -72,15 +72,6 @@ const std::map<std::string, std::map<std::string, std::string>> metatomic_unit_m
         {"electron", "e"},
         {"micro", "pC"},
         {"nano", "e"}
-    }},
-    {"position", {  // is called "distance" in LAMMPS documentation
-        {"real", "A"},
-        {"metal", "A"},
-        {"si", "m"},
-        {"cgs", "cm"},
-        {"electron", "Bohr"},
-        {"micro", "micrometer"},
-        {"nano", "nanometer"}
     }},
 
     // stardard quantities in metatomic, but not in LAMMPS:

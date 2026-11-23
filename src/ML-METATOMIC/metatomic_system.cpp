@@ -173,8 +173,22 @@ MetatomicSystemAdaptor::MetatomicSystemAdaptor(LAMMPS *lmp, MetatomicSystemOptio
 MetatomicSystemAdaptor::~MetatomicSystemAdaptor() {
     memory->destroy(this->strain_buffer_);
     memory->destroy(this->atomic_types_buffer_);
+    memory->destroy(this->positions_buffer_);
+    memory->destroy(this->masses_f64_buffer_);
+    memory->destroy(this->masses_f32_buffer_);
+    memory->destroy(this->momenta_f64_buffer_);
+    memory->destroy(this->momenta_f32_buffer_);
+    memory->destroy(this->velocities_f64_buffer_);
+    memory->destroy(this->velocities_f32_buffer_);
     this->strain_buffer_ = nullptr;
     this->atomic_types_buffer_ = nullptr;
+    this->positions_buffer_ = nullptr;
+    this->masses_f64_buffer_ = nullptr;
+    this->masses_f32_buffer_ = nullptr;
+    this->momenta_f64_buffer_ = nullptr;
+    this->momenta_f32_buffer_ = nullptr;
+    this->velocities_f64_buffer_ = nullptr;
+    this->velocities_f32_buffer_ = nullptr;
 }
 
 void MetatomicSystemAdaptor::add_nl_request(double cutoff, const metatomic::PairListOptions& request) {
