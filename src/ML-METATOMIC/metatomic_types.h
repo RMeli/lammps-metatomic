@@ -80,23 +80,10 @@ struct CommonMetatomicData {
 };
 
 struct PairMetatomicData: public CommonMetatomicData {
-   PairMetatomicData(std::string length_unit);
+   PairMetatomicData(std::string length_unit): CommonMetatomicData(std::move(length_unit)) {}
 
-   // the energy output we'll request from a model
-   metatomic::Quantity energy_output;
-   // wether the model capabilities say that it can do per-atom energies
-   bool is_energy_output_per_atom = false;
-
-   // energy uncertainty output we'll request from a model, or nullptr if the
-   // model does not have such output
-   metatomic::Quantity uncertainty_output;
    // threshold for energy uncertainty warnings
    double uncertainty_threshold = 0.0;
-
-   // non-conservative forces/stress outputs we'll request from a model, or
-   // nullptr if the model does not have such outputs
-   metatomic::Quantity nc_forces_output;
-   metatomic::Quantity nc_stress_output;
 
    // which non-conservative outputs to use
    enum class NonConservativeMode { OFF, ON, FORCES, STRESS };

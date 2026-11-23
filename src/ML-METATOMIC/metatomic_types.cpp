@@ -48,29 +48,6 @@ static std::string device_name(metatomic::ModelCapabilities::Device device) {
 
 CommonMetatomicData::CommonMetatomicData([[maybe_unused]] std::string length_unit) {}
 
-PairMetatomicData::PairMetatomicData(std::string length_unit):
-    CommonMetatomicData(std::move(length_unit)),
-    energy_output(metatomic::Quantity::builder()
-        .name("energy")
-        .unit("eV")
-        .sample_kind(metatomic::SampleKind::System)
-        .build()),
-    uncertainty_output(metatomic::Quantity::builder()
-        .name("energy_uncertainty")
-        .unit("eV")
-        .sample_kind(metatomic::SampleKind::System)
-        .build()),
-    nc_forces_output(metatomic::Quantity::builder()
-        .name("non_conservative_force")
-        .unit("eV/angstrom")
-        .sample_kind(metatomic::SampleKind::System)
-        .build()),
-    nc_stress_output(metatomic::Quantity::builder()
-        .name("non_conservative_stress")
-        .unit("eV/angstrom^3")
-        .sample_kind(metatomic::SampleKind::System)
-        .build()) {}
-
 void CommonMetatomicData::load_model(
    LAMMPS* lmp,
    const char* path,
