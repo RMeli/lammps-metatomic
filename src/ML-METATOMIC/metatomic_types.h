@@ -53,6 +53,9 @@ struct CommonMetatomicData {
    // back to the requested neighbor lists when the range is infinite
    void resolve_max_cutoff(LAMMPS* lmp);
 
+   // factor converting lengths from the unit of the model to the unit used by LAMMPS
+   double model_to_lammps_length() const;
+
    // set the selected atoms in the evaluation options according to the request of lmp,
    // build selected atoms on CPU, then copy to device
    void set_selected_atoms(Atom* atom, int groupbit);
@@ -62,6 +65,8 @@ struct CommonMetatomicData {
        const std::vector<metatomic::Quantity>& requested_outputs
    ) const;
 
+   // the unit of length used by LAMMPS
+   std::string length_unit;
    // the metatomic model
    std::unique_ptr<metatomic::ExternalModel> model;
    // the path used to load the model

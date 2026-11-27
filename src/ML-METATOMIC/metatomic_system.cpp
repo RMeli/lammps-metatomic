@@ -234,9 +234,7 @@ void MetatomicSystemAdaptor::configure_neighbor_lists(NeighRequest* request, Com
     // lists requests.
     auto requested_nl = mta_data->model->requested_pair_lists(mta_data->capabilities->outputs());
     for (const auto& pair_list_options: requested_nl) {
-        // TODO RM
-        //auto cutoff = options->engine_cutoff(mta_data->evaluation_options->length_unit());
-        auto cutoff = pair_list_options.cutoff();
+        auto cutoff = pair_list_options.cutoff() * mta_data->model_to_lammps_length();
         assert(cutoff <= mta_data->max_cutoff);
 
         this->add_nl_request(cutoff, pair_list_options);
@@ -793,7 +791,7 @@ void MetatomicSystemAdaptor::add_momenta(metatomic::System& system, std::string 
     int* type = atom->type;
 
     auto n_system_atoms = static_cast<int>(mta_to_lmp.size());
-    auto dtype = system.types()->dl_tensor.dtype;
+    auto dtype = system.positions()->dl_tensor.dtype;
 
     // gather the momenta of the atoms included in the metatomic system,
     // converting to the system dtype on the fly. TODO RM: expand to GPU
@@ -844,7 +842,7 @@ void MetatomicSystemAdaptor::add_velocities(metatomic::System& system, std::stri
     double** v = atom->v;
 
     auto n_system_atoms = static_cast<int>(mta_to_lmp.size());
-    auto dtype = system.types()->dl_tensor.dtype;
+    auto dtype = system.positions()->dl_tensor.dtype;
 
     // gather the velocities of the atoms included in the metatomic system,
     // converting to the system dtype on the fly. TODO RM: expand to GPU

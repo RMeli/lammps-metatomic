@@ -46,7 +46,7 @@ static std::string device_name(metatomic::ModelCapabilities::Device device) {
     }
 }
 
-CommonMetatomicData::CommonMetatomicData([[maybe_unused]] std::string length_unit) {}
+CommonMetatomicData::CommonMetatomicData(std::string length_unit): length_unit(std::move(length_unit)) {}
 
 void CommonMetatomicData::load_model(
    LAMMPS* lmp,
@@ -161,13 +161,16 @@ DLDataType CommonMetatomicData::model_dtype(LAMMPS* lmp) const {
     return DLDataType{kDLFloat, 64, 1};  // unreachable, error->all does not return
 }
 
+double CommonMetatomicData::model_to_lammps_length() const {
+    return metatomic::unit_conversion_factor(this->capabilities->length_unit(), this->length_unit);
+}
+
 void CommonMetatomicData::resolve_max_cutoff(LAMMPS* lmp) {
     // get the model interaction range
     if (!this->capabilities.has_value()) {
         lmp->error->all(FLERR, "the model is not loaded yet, can not resolve the cutoff");
     }
-    auto range = this->capabilities->interaction_range();
-    // TODO RM: convert the interaction range to LAMMPS units
+    auto range = this->capabilities->interaction_range() * this->model_to_lammps_length();
     if (range < 0) {
         lmp->error->all(FLERR, "interaction_range is negative for this model");
     } else if (!std::isfinite(range)) {
@@ -180,7 +183,7 @@ void CommonMetatomicData::resolve_max_cutoff(LAMMPS* lmp) {
 
         // determine the maximal cutoff in the NL
         for (const auto& options: this->model->requested_pair_lists(this->capabilities->outputs())) {
-            auto cutoff = options.cutoff();
+            auto cutoff = options.cutoff() * this->model_to_lammps_length();
             this->max_cutoff = std::max(this->max_cutoff, cutoff);
         }
     } else {

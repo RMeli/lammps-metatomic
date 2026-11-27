@@ -118,6 +118,30 @@ static std::string pick_output(
     );
 }
 
+// Check if the model declares an output with the given name and sample kind
+static bool has_output(
+    const std::vector<metatomic::Quantity>& outputs,
+    const std::string& name,
+    metatomic::SampleKind sample_kind
+) {
+    return std::any_of(outputs.begin(), outputs.end(), [&](const metatomic::Quantity& q) {
+        return q.name() == name && q.sample_kind() == sample_kind;
+    });
+}
+
+// Check if the model declares a gradient for the output with the given name and sample kind
+static bool has_gradient(
+    const std::vector<metatomic::Quantity>& outputs,
+    const std::string& name,
+    metatomic::SampleKind sample_kind,
+    metatomic::Gradients gradient
+) {
+    return std::any_of(outputs.begin(), outputs.end(), [&](const metatomic::Quantity& q) {
+        return q.name() == name && q.sample_kind() == sample_kind
+            && std::find(q.gradients().begin(), q.gradients().end(), gradient) != q.gradients().end();
+    });
+}
+
 // Copy values of a block to a vector of doubles
 static std::vector<double> block_values(metatensor::TensorBlock& block, bool is_float32) {
     auto copy = [](const auto& array) {
@@ -342,6 +366,15 @@ void PairMetatomic::settings(int argc, char ** argv) {
             } catch (std::exception& e) {
                 error->one(FLERR, e.what());
             }
+
+            // TODO: maybe if there is a global uncertainty output we should use
+            // that as a fallback?
+            if (comm->me == 0 && has_output(outputs, mta_data->energy_uq_key, metatomic::SampleKind::Atom)) {
+                utils::logmesg(lmp,
+                    "Found '{}' output, we will check for atoms with high uncertainty on the energy predictions\n",
+                    mta_data->energy_uq_key
+                );
+            }
         }
     }
 
@@ -391,6 +424,14 @@ void PairMetatomic::settings(int argc, char ** argv) {
                 "If the model provides multiple variants, select one with "
                 "'variant/non_conservative_force <name>'.",
                 e.what()
+            );
+        }
+
+        if (!has_output(outputs, mta_data->nc_forces_key, metatomic::SampleKind::Atom)) {
+            error->one(FLERR,
+                "the '{}' output of the model at '{}' "
+                "can not produce per-atom output, we can not enable non_conservative simulations",
+                mta_data->nc_forces_key, model_path
             );
         }
     }
@@ -583,27 +624,36 @@ void PairMetatomic::compute(int eflag, int vflag) {
             .name(mta_data->energy_key)
             .unit(this->energy_unit)
             .sample_kind(kind);
+
+        // `metatomic::execute_model` only checks that the model supports the
+        // gradients with `check_consistency`, otherwise the model fails with its own error
+        auto add_gradient = [&](metatomic::Gradients gradient, const char* name, const char* needed_for) {
+            if (!has_gradient(mta_data->capabilities->outputs(), mta_data->energy_key, kind, gradient)) {
+                error->one(FLERR,
+                    "the model at '{}' can not compute explicit gradients of '{}' with respect to {}, "
+                    "which are needed to compute {}; consider using the 'non_conservative' "
+                    "option of pair_style metatomic",
+                    mta_data->model_path, mta_data->energy_key, name, needed_for
+                );
+            }
+            builder.add_gradient(gradient);
+        };
+
         if (!do_nc_forces) {
-            builder.add_gradient(metatomic::Gradients::Positions);
+            add_gradient(metatomic::Gradients::Positions, "positions", "forces");
         }
         if (vflag_global && !do_nc_stress) {
-            builder.add_gradient(metatomic::Gradients::Strain);
+            add_gradient(metatomic::Gradients::Strain, "strain", "the virial");
         }
 
         requested_outputs.push_back(builder.build());
+    }
 
-        // the uncertainty is only available together with the energy, and we
-        // can only check for atoms with high uncertainty with a per-atom output
-        auto is_per_atom_uncertainty = [&](const metatomic::Quantity& q) {
-            return q.name() == mta_data->energy_uq_key && q.sample_kind() == metatomic::SampleKind::Atom;
-        };
-        const auto& declared_outputs = mta_data->capabilities->outputs();
-        if (!mta_data->energy_uq_key.empty()
-            && std::any_of(declared_outputs.begin(), declared_outputs.end(), is_per_atom_uncertainty)) {
-            requested_outputs.push_back(make_output(
-                mta_data->energy_uq_key, this->energy_unit, metatomic::SampleKind::Atom
-            ));
-        }
+    // we can only check for atoms with high uncertainty with a per-atom output
+    if (has_output(mta_data->capabilities->outputs(), mta_data->energy_uq_key, metatomic::SampleKind::Atom)) {
+        requested_outputs.push_back(make_output(
+            mta_data->energy_uq_key, this->energy_unit, metatomic::SampleKind::Atom
+        ));
     }
 
     if (do_nc_forces) {
