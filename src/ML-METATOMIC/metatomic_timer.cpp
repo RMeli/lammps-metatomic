@@ -1,8 +1,8 @@
 #include <mpi.h>
 #include <mutex>
-#include <iostream>
 
 #include "metatomic_timer.h"
+#include "utils.h"
 
 using namespace LAMMPS_NS;
 
@@ -39,10 +39,10 @@ MetatomicTimer::MetatomicTimer(std::string name):
         auto indent = std::string(METATOMIC_TIMER_DEPTH * 3, ' ');
 
         if (METATOMIC_TIMER_DEPTH == 0) {
-            std::cerr << "\n";
+            utils::print(stderr, "\n");
         }
 
-        std::cerr << "\n" << indent << this->name_ << " ...";
+        utils::print(stderr, "\n{}{} ...", indent, this->name_);
     }
 }
 
@@ -55,13 +55,13 @@ MetatomicTimer::~MetatomicTimer() {
 
         if (METATOMIC_TIMER_COUNTER != starting_counter_) {
             auto indent = std::string(METATOMIC_TIMER_DEPTH * 3, ' ');
-            std::cerr << "\n" << indent << this->name_;
+            utils::print(stderr, "\n{}{}", indent, this->name_);
         }
 
         int rank;
         MPI_Comm_rank(MPI_COMM_WORLD, &rank);
 
-        std::cerr << " took " << elapsed / 1e6 << "ms (rank " << rank << ")" << std::flush;
+        utils::print(stderr, " took {:.6g}ms (rank {})", elapsed / 1e6, rank);
         METATOMIC_TIMER_DEPTH -= 1;
     }
 }
