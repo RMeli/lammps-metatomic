@@ -112,12 +112,6 @@ public:
     // to identify them to avoid duplicated pairs in the neighbor lists.
     void guess_periodic_ghosts();
 
-    /// Compute the inverse of the cell matrix of the system, accounting for
-    /// non-periodic directions by setting the corresponding rows to an unit vector
-    /// orthogonal to the periodic directions. This is used to compute the cell
-    /// shifts of neighbor pairs.
-    std::array<std::array<double, 3>, 3> cell_inverse();
-
     // options for this system adaptor
     MetatomicSystemOptions options_;
 

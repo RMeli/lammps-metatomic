@@ -40,121 +40,9 @@
 
 using namespace LAMMPS_NS;
 
-using vector_t = std::array<double, 3>;
-using matrix_t = std::array<std::array<double, 3>, 3>;
-
 // TODO RM
 constexpr DLDataType kDLFloat32{kDLFloat, 32, 1}; // float, 32 bits, non-vectorized
 constexpr DLDataType kDLFloat64{kDLFloat, 64, 1}; // float, 64 bits, non-vectorized
-
-static vector_t cross(vector_t a, vector_t b) {
-    return {
-        a[1] * b[2] - a[2] * b[1],
-        a[2] * b[0] - a[0] * b[2],
-        a[0] * b[1] - a[1] * b[0],
-    };
-}
-
-static double dot(vector_t a, vector_t b) {
-    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-}
-
-static vector_t normalize(vector_t a) {
-    double norm = std::sqrt(a[0]*a[0] + a[1]*a[1] + a[2]*a[2]);
-    return {a[0] / norm, a[1] / norm, a[2] / norm};
-}
-
-static double determinant(matrix_t a) {
-    return a[0][0] * (a[1][1] * a[2][2] - a[2][1] * a[1][2])
-         - a[0][1] * (a[1][0] * a[2][2] - a[1][2] * a[2][0])
-         + a[0][2] * (a[1][0] * a[2][1] - a[1][1] * a[2][0]);
-}
-
-matrix_t inverse(matrix_t a) {
-    auto det = determinant(a);
-
-    if (std::abs(det) < 1e-10) {
-        throw std::runtime_error("this matrix is not invertible");
-    }
-
-    auto inverse = matrix_t();
-    inverse[0][0] = (a[1][1] * a[2][2] - a[2][1] * a[1][2]) / det;
-    inverse[0][1] = (a[0][2] * a[2][1] - a[0][1] * a[2][2]) / det;
-    inverse[0][2] = (a[0][1] * a[1][2] - a[0][2] * a[1][1]) / det;
-    inverse[1][0] = (a[1][2] * a[2][0] - a[1][0] * a[2][2]) / det;
-    inverse[1][1] = (a[0][0] * a[2][2] - a[0][2] * a[2][0]) / det;
-    inverse[1][2] = (a[1][0] * a[0][2] - a[0][0] * a[1][2]) / det;
-    inverse[2][0] = (a[1][0] * a[2][1] - a[2][0] * a[1][1]) / det;
-    inverse[2][1] = (a[2][0] * a[0][1] - a[0][0] * a[2][1]) / det;
-    inverse[2][2] = (a[0][0] * a[1][1] - a[1][0] * a[0][1]) / det;
-    return inverse;
-}
-
-std::array<std::array<double, 3>, 3> MetatomicSystemAdaptor::cell_inverse() {
-    auto periodic = std::array<bool, 3>{
-        static_cast<bool>(domain->xperiodic),
-        static_cast<bool>(domain->yperiodic),
-        static_cast<bool>(domain->zperiodic),
-    };
-
-    auto cell = std::array<std::array<double, 3>, 3>{{0}};
-    cell[0][0] = domain->xprd;
-    cell[1][0] = domain->xy;
-    cell[1][1] = domain->yprd;
-    cell[2][0] = domain->xz;
-    cell[2][1] = domain->yz;
-    cell[2][2] = domain->zprd;
-
-    // find number of periodic directions and their indices
-    int n_periodic = 0;
-    int periodic_idx_1 = -1;
-    int periodic_idx_2 = -1;
-    for (int i = 0; i < 3; ++i) {
-        if (periodic[i]) {
-            n_periodic += 1;
-            if (periodic_idx_1 == -1) {
-                periodic_idx_1 = i;
-            } else if (periodic_idx_2 == -1) {
-                periodic_idx_2 = i;
-            }
-        }
-    }
-
-    // adjust the box matrix to have a simple orthogonal dimension along
-    // non-periodic directions
-    if (n_periodic == 0) {
-        return {
-            std::array<double, 3>{1, 0, 0},
-            std::array<double, 3>{0, 1, 0},
-            std::array<double, 3>{0, 0, 1},
-        };
-    } else if (n_periodic == 1) {
-        assert(periodic_idx_1 != -1);
-        // Make the two non-periodic directions orthogonal to the periodic one
-        auto a = cell[periodic_idx_1];
-        auto b = std::array<double, 3>{0, 1, 0};
-        if (std::abs(dot(normalize(a), b)) > 0.9) {
-            b = std::array<double, 3>{0, 0, 1};
-        }
-        auto c = normalize(cross(a, b));
-        b = normalize(cross(c, a));
-
-        // Assign back to the cell picking the "non-periodic" indices without ifs
-        cell[(periodic_idx_1 + 1) % 3] = b;
-        cell[(periodic_idx_1 + 2) % 3] = c;
-    } else if (n_periodic == 2) {
-        assert(periodic_idx_1 != -1 && periodic_idx_2 != -1);
-        // Make the one non-periodic direction orthogonal to the two periodic ones
-        auto a = cell[periodic_idx_1];
-        auto b = cell[periodic_idx_2];
-        auto c = normalize(cross(a, b));
-
-        // Assign back to the matrix picking the "non-periodic" index without ifs
-        cell[(3 - periodic_idx_1 - periodic_idx_2)] = c;
-    }
-
-    return inverse(cell);
-}
 
 MetatomicSystemAdaptor::MetatomicSystemAdaptor(LAMMPS *lmp, MetatomicSystemOptions options):
     Pointers(lmp),
@@ -243,23 +131,20 @@ void MetatomicSystemAdaptor::configure_neighbor_lists(NeighRequest* request, Com
 }
 
 static std::array<int32_t, 3> cell_shifts(
-    const std::array<std::array<double, 3>, 3>& cell_inv,
+    const double* h_inv,
     const std::array<double, 3>& pair_shift
 ) {
     auto shift_a = static_cast<int32_t>(std::round(
-        cell_inv[0][0] * pair_shift[0] +
-        cell_inv[1][0] * pair_shift[1] +
-        cell_inv[2][0] * pair_shift[2]
+        h_inv[0] * pair_shift[0] +
+        h_inv[5] * pair_shift[1] +
+        h_inv[4] * pair_shift[2]
     ));
     auto shift_b = static_cast<int32_t>(std::round(
-        cell_inv[0][1] * pair_shift[0] +
-        cell_inv[1][1] * pair_shift[1] +
-        cell_inv[2][1] * pair_shift[2]
+        h_inv[1] * pair_shift[1] +
+        h_inv[3] * pair_shift[2]
     ));
     auto shift_c = static_cast<int32_t>(std::round(
-        cell_inv[0][2] * pair_shift[0] +
-        cell_inv[1][2] * pair_shift[1] +
-        cell_inv[2][2] * pair_shift[2]
+        h_inv[2] * pair_shift[2]
     ));
 
     return {shift_a, shift_b, shift_c};
@@ -442,7 +327,6 @@ void MetatomicSystemAdaptor::setup_neighbors(metatomic::System& system, NeighLis
     auto device = system.types()->dl_tensor.device;
 
     double** x = atom->x;
-    auto cell_inv = this->cell_inverse();
 
     for (auto& nl: nl_requests_) {
         {
@@ -518,7 +402,7 @@ void MetatomicSystemAdaptor::setup_neighbors(metatomic::System& system, NeighLis
 
                     auto shift = std::array<int32_t, 3>{0, 0, 0};
                     if (pair_shift[0] != 0 || pair_shift[1] != 0 || pair_shift[2] != 0) {
-                        shift = cell_shifts(cell_inv, pair_shift);
+                        shift = cell_shifts(domain->h_inv, pair_shift);
 
                         if (!full_list && original_atom_i == original_atom_j) {
                             // If a half neighbors list has been requested, do
