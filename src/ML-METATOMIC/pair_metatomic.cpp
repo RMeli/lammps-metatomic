@@ -168,6 +168,7 @@ static std::vector<int32_t> block_atoms(const metatensor::Labels& samples) {
 
 PairMetatomic::PairMetatomic(LAMMPS *lmp):
     Pair(lmp),
+    mta_data(nullptr),
     type_mapping(nullptr),
     system_adaptor(nullptr),
     scale(1.0)
@@ -181,10 +182,6 @@ PairMetatomic::PairMetatomic(LAMMPS *lmp):
     // we might not be running a pure pair potential,
     // so we can not compute virial as fdotr
     this->no_virial_fdotr_compute = 1;
-
-    this->mta_data = new PairMetatomicData(this->length_unit);
-    // use a default uncertainty threshold of 100 meV/atom
-    this->mta_data->uncertainty_threshold = 0.1 * metatomic::unit_conversion_factor("eV", energy_unit);
 
     // settings for metatomic pair style
     this->single_enable = 0;
@@ -208,6 +205,13 @@ void PairMetatomic::settings(int argc, char ** argv) {
     if (argc == 0) {
         error->one(FLERR, "expected at least 1 argument to pair_style metatomic, got {}", argc);
     }
+
+    // pair_style can be used more than once, always start from the defaults
+    delete this->mta_data;
+    this->mta_data = new PairMetatomicData(this->length_unit);
+    // use a default uncertainty threshold of 100 meV/atom
+    this->mta_data->uncertainty_threshold = 0.1 * metatomic::unit_conversion_factor("eV", energy_unit);
+    this->scale = 1.0;
 
     const char* model_path = argv[0];
     const char* extensions_directory = nullptr;
@@ -464,10 +468,6 @@ void PairMetatomic::settings(int argc, char ** argv) {
     // LAMMPS itself always runs on the CPU, moving data to/from a GPU is up
     // to the model.
     mta_data->check_requested_device(lmp, requested_device, "pair_style metatomic");
-
-    if (!allocated) {
-        allocate();
-    }
 }
 
 void PairMetatomic::allocate() {
@@ -523,6 +523,10 @@ void PairMetatomic::coeff(int argc, char ** argv) {
             "invalid pair_coeff, expected `pair_coeff * * <list of types>` with {} types",
             atom->ntypes
         );
+    }
+
+    if (!allocated) {
+        allocate();
     }
 
     for (int lammps_type=1; lammps_type<argc - 1; lammps_type++) {
