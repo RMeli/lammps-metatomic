@@ -814,7 +814,8 @@ void PairMetatomic::compute(int eflag, int vflag) {
         for (size_t i=0; i<values.size(); i++) {
             if (values[i] > mta_data->uncertainty_threshold) {
                 if (n_above_threshold < 10) {
-                    atoms_message += (n_above_threshold > 0 ? ", " : "") + std::to_string(atoms[i]);
+                    auto atom_id = atom->tag[this->system_adaptor->mta_to_lmp[atoms[i]]];
+                    atoms_message += (n_above_threshold > 0 ? ", " : "") + std::to_string(atom_id);
                 }
                 n_above_threshold += 1;
             }
@@ -822,7 +823,7 @@ void PairMetatomic::compute(int eflag, int vflag) {
 
         if (n_above_threshold > 0) {
             error->warning(FLERR,
-                "The uncertainty on atomic energies for atoms at index [{}]{} are larger than "
+                "The uncertainty on atomic energies for atoms with ID [{}]{} are larger than "
                 "the threshold of {}. Be careful when analyzing the results, "
                 "and consider retraining the model to better describe these "
                 "configurations.",
