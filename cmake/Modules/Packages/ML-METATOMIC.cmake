@@ -9,18 +9,16 @@ endif()
 
 ################ definition of metatensor and metatomic targets ################
 
-set(METATENSOR_CORE_VERSION "0.2.3")
-set(METATENSOR_CORE_SHA256 "61e9f894c7591c81b8aa4794fc48ee0be07264881cc2642bae31654f7da65331")
-
-set(METATENSOR_TORCH_VERSION "0.10.0")
-set(METATENSOR_TORCH_SHA256 "a0a25e061ae4fbf2a563e9fcceed68ac79b4d857e4c9803a1614d301dc3fdfcd")
+set(METATENSOR_CORE_VERSION "0.2.4")
+set(METATENSOR_CORE_SHA256 "e38d749567a5779ffdfe48c3bf2cd7e5b7ea118ae378b6313d27335e7b86844f")
 
 set(METATOMIC_VERSION "0.1.0")
-set(METATOMIC_SHA256 "2fa4c94144164168834a90ff195ed7d788959c9d9ffd3ea4a85e2f470925c708") # TODO
+set(METATOMIC_COMMIT "TODO")
+set(METATOMIC_SHA256 "TODO")
 
 set(DOWNLOAD_METATENSOR_DEFAULT ON)
-find_package(metatensor_torch ${METATENSOR_TORCH_VERSION} QUIET)
-if (metatensor_torch_FOUND)
+find_package(metatensor ${METATENSOR_CORE_VERSION} QUIET)
+if (metatensor_FOUND)
     set(DOWNLOAD_METATENSOR_DEFAULT OFF)
 endif()
 
@@ -45,29 +43,17 @@ if (DOWNLOAD_METATENSOR)
 
     message(STATUS "Fetching metatensor v${METATENSOR_CORE_VERSION} from github")
     FetchContent_MakeAvailable(metatensor)
-
-    FetchContent_Declare(metatensor-torch
-        URL ${URL_BASE}/metatensor-torch-v${METATENSOR_TORCH_VERSION}/metatensor-torch-cxx-${METATENSOR_TORCH_VERSION}.tar.gz
-        URL_HASH SHA256=${METATENSOR_TORCH_SHA256}
-    )
-
-    message(STATUS "Fetching metatensor-torch v${METATENSOR_TORCH_VERSION} from github")
-    FetchContent_MakeAvailable(metatensor-torch)
 else()
-    # make sure to fail the configuration if cmake can not find metatensor-torch
-    find_package(metatensor_torch ${METATENSOR_TORCH_VERSION} REQUIRED)
+    # make sure to fail the configuration if cmake can not find metatensor
+    find_package(metatensor ${METATENSOR_CORE_VERSION} REQUIRED)
 endif()
 
 if (DOWNLOAD_METATOMIC)
     include(FetchContent)
 
-    set(URL_BASE "https://github.com/metatensor/metatomic/releases/download")
-    FetchContent_Declare(metatomic
-        URL ${URL_BASE}/metatomic-v${METATOMIC_VERSION}/metatomic-cxx-${METATOMIC_VERSION}.tar.gz
-        URL_HASH SHA256=${METATOMIC_SHA256}
-    )
-
-    message(STATUS "Fetching metatomic v${METATOMIC_VERSION} from github")
+    # TODO
+    message(FATAL_ERROR "install metatomic-core manually")
+    #message(STATUS "Fetching metatomic commit ${METATOMIC_COMMIT} from github")
     FetchContent_MakeAvailable(metatomic)
 else()
     # make sure to fail the configuration if cmake can not find metatomic
@@ -77,4 +63,4 @@ endif()
 
 ################ lammps target modifications ################
 
-target_link_libraries(lammps PUBLIC metatomic metatensor_torch)
+target_link_libraries(lammps PUBLIC metatomic metatensor)
