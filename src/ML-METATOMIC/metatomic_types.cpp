@@ -21,9 +21,11 @@
 #include "citeme.h"
 #include "comm.h"
 #include "error.h"
+#include "utils.h"
 
 #include <algorithm>
 #include <cmath>
+#include <exception>
 #include <optional>
 #include <string>
 
@@ -57,7 +59,7 @@ void CommonMetatomicData::load_model(
 
    this->model_path = path;
    if (this->model != nullptr) {
-       lmp->error->one(FLERR, "torch model is already loaded");
+       lmp->error->all(FLERR, "metatomic model is already loaded");
    }
 
    // The extensions path points to a shared library containing the metatomic
@@ -66,7 +68,7 @@ void CommonMetatomicData::load_model(
    if (extensions_directory != nullptr) {
        try {
            metatomic::load_plugin(extensions_directory);
-       } catch (const metatomic::Error& e) {
+       } catch (const std::exception& e) {
            lmp->error->one(FLERR,
                "failed to load metatomic plugin from extensions at '{}': {}",
                extensions_directory, e.what()
@@ -74,40 +76,36 @@ void CommonMetatomicData::load_model(
        }
    }
 
-   auto options_json = nlohmann::json(model_options).dump();
-
    try {
+       auto options_json = nlohmann::json(model_options).dump();
        this->model = std::make_unique<metatomic::ExternalModel>(
            metatomic::load_model(this->model_path, options_json)
        );
-   } catch (const metatomic::Error& e) {
+       this->capabilities = this->model->capabilities();
+   } catch (const std::exception& e) {
        lmp->error->one(FLERR, "failed to load metatomic model at '{}': {}", path, e.what());
    }
 
-   this->capabilities = this->model->capabilities();
-
    if (lmp->comm->me == 0) {
-       auto metadata = this->model->metadata();
+       try {
+           auto metadata = this->model->metadata();
+           utils::logmesg(lmp, "\n{}\n", metadata.print());
 
-       if (lmp->screen) {
-           fprintf(lmp->screen, "\n%s\n", metadata.print().c_str());
-       }
-       if (lmp->logfile) {
-           fprintf(lmp->logfile,"\n%s\n", metadata.print().c_str());
-       }
-
-       // add the model references to LAMMPS citation handling mechanism
-       if (lmp->citeme) {
-           const auto& references = metadata.references();
-           for (const auto& ref: references.model()) {
-               lmp->citeme->add(ref + "\n");
+           // add the model references to LAMMPS citation handling mechanism
+           if (lmp->citeme) {
+               const auto& references = metadata.references();
+               for (const auto& ref: references.model()) {
+                   lmp->citeme->add(ref + "\n");
+               }
+               for (const auto& ref: references.architecture()) {
+                   lmp->citeme->add(ref + "\n");
+               }
+               for (const auto& ref: references.implementation()) {
+                   lmp->citeme->add(ref + "\n");
+               }
            }
-           for (const auto& ref: references.architecture()) {
-               lmp->citeme->add(ref + "\n");
-           }
-           for (const auto& ref: references.implementation()) {
-               lmp->citeme->add(ref + "\n");
-           }
+       } catch (const std::exception& e) {
+           lmp->error->one(FLERR, "failed to get the metadata of the model at '{}': {}", path, e.what());
        }
    }
 }
