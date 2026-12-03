@@ -38,13 +38,7 @@ using namespace LAMMPS_NS;
 
 // Name of a metatomic device, matching the strings used by metatomic
 static std::string device_name(metatomic::ModelCapabilities::Device device) {
-    switch (device) {
-        case metatomic::ModelCapabilities::Device::CPU: return "cpu";
-        case metatomic::ModelCapabilities::Device::CUDA: return "cuda";
-        case metatomic::ModelCapabilities::Device::ROCM: return "rocm";
-        case metatomic::ModelCapabilities::Device::Metal: return "metal";
-        default: return "cpu";
-    }
+    return nlohmann::json(device).get<std::string>();
 }
 
 CommonMetatomicData::CommonMetatomicData(std::string length_unit): length_unit(std::move(length_unit)) {}
@@ -119,7 +113,7 @@ void CommonMetatomicData::check_requested_device(LAMMPS* lmp, const char* reques
 
     auto wanted = std::string(requested);
     if (!this->capabilities.has_value()) {
-        lmp->error->one(FLERR, "{}: the model is not loaded yet", cmd_name);
+        lmp->error->all(FLERR, "{}: the model is not loaded yet", cmd_name);
     }
     auto supported = this->capabilities->supported_devices();
     auto it = std::find_if(supported.begin(), supported.end(), [&](const auto& d) {
@@ -135,7 +129,7 @@ void CommonMetatomicData::check_requested_device(LAMMPS* lmp, const char* reques
             }
             supported_names += device_name(d);
         }
-        lmp->error->one(FLERR,
+        lmp->error->all(FLERR,
             "{}: the model does not support the requested device '{}'; supported devices are: {}",
             cmd_name, wanted, supported_names
         );
@@ -218,7 +212,8 @@ void CommonMetatomicData::set_selected_atoms(Atom* atom, int groupbit) {
 
     this->selected_atoms = metatensor::Labels(
         std::vector<std::string>{"system", "atom"},
-        samples_values.data(), static_cast<size_t>(n_selected)
+        samples_values.data(), static_cast<size_t>(n_selected),
+        metatensor::assume_unique{}
     );
 }
 

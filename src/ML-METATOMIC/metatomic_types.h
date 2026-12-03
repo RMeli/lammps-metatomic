@@ -11,17 +11,21 @@
    See the README file in the top-level LAMMPS directory.
 ------------------------------------------------------------------------- */
 
+#ifndef LMP_METATOMIC_TYPES_H
+#define LMP_METATOMIC_TYPES_H
+
 #include "lammps.h"
 
 #include <map>
+#include <memory>
+#include <optional>
+#include <string>
+#include <vector>
+
 #include <metatensor/dlpack/dlpack.h>
 
 #include <metatomic/model.hpp>
 #include <metatomic/utils.hpp>
-#include <string>
-
-#ifndef LMP_METATOMIC_TYPES_H
-#define LMP_METATOMIC_TYPES_H
 
 namespace LAMMPS_NS {
 
@@ -42,7 +46,7 @@ struct CommonMetatomicData {
    // check device requested by the user against the supported devices
    void check_requested_device(LAMMPS* lmp, const char* requested, const char* cmd_name) const;
 
-   // resolve the torch dtype (float32/float64) requested by the model
+   // resolve the dtype (float32/float64) requested by the model
    DLDataType model_dtype(LAMMPS* lmp) const;
 
    // compute `this->max_cutoff` from the model's interaction range, falling
@@ -52,8 +56,7 @@ struct CommonMetatomicData {
    // factor converting lengths from the unit of the model to the unit used by LAMMPS
    double model_to_lammps_length() const;
 
-   // set the selected atoms in the evaluation options according to the request of lmp,
-   // build selected atoms on CPU, then copy to device
+   // select the local atoms in group `groupbit` for the model to run on
    void set_selected_atoms(Atom* atom, int groupbit);
 
    // collect the additional inputs requested by the model
