@@ -450,6 +450,14 @@ void PairMetatomic::settings(int argc, char ** argv) {
                 e.what()
             );
         }
+
+        if (!has_output(outputs, mta_data->nc_stress_key, metatomic::SampleKind::System)) {
+            error->all(FLERR,
+                "the '{}' output of the model at '{}' "
+                "can not produce per-system output, we can not enable non_conservative simulations",
+                mta_data->nc_stress_key, model_path
+            );
+        }
     }
 
     // Check that the model has the required outputs
@@ -554,6 +562,37 @@ void PairMetatomic::init_style() {
     // ghosts are handled separately).
     if (force->newton_pair != 1) {
         error->one(FLERR, "Pair style metatomic requires newton pair on");
+    }
+
+    // atom IDs are used to identify the periodic images of the local atoms
+    if (atom->tag_enable == 0) {
+        error->all(FLERR, "Pair style metatomic requires atom IDs");
+    }
+
+    // the model also needs the velocities of ghost atoms if it uses velocities
+    // or momenta as inputs
+    const auto inputs = mta_data->collect_requested_inputs(mta_data->capabilities->outputs());
+    for (const auto& [name, _]: inputs) {
+        // the name can include a variant, as in "velocity/variant"
+        const auto quantity = name.substr(0, name.find('/'));
+        if ((quantity == "velocity" || quantity == "momentum") && !comm->ghost_velocity) {
+            error->all(FLERR,
+                "Pair style metatomic requires 'comm_modify vel yes' since the model uses '{}'",
+                name
+            );
+        }
+    }
+
+    // check that the model knows all the atom types used in the simulation
+    const auto& atomic_types = mta_data->capabilities->atomic_types();
+    for (int i = 1; i <= atom->ntypes; i++) {
+        if (std::find(atomic_types.begin(), atomic_types.end(), type_mapping[i]) == atomic_types.end()) {
+            error->all(FLERR,
+                "pair_coeff maps LAMMPS atom type {} to type {}, "
+                "which is not supported by the model at '{}'",
+                i, type_mapping[i], mta_data->model_path
+            );
+        }
     }
 
     // get the model's interaction range
