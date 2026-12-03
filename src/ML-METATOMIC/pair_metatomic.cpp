@@ -567,6 +567,7 @@ void PairMetatomic::init_style() {
         this->type_mapping,
         mta_data->max_cutoff,
         mta_data->check_consistency,
+        nc_mode != NCMode::ON,  // autograd needed for OFF/FORCES/STRESS
     };
     this->system_adaptor = std::make_unique<MetatomicSystemAdaptor>(lmp, options);
 
@@ -674,6 +675,7 @@ void PairMetatomic::compute(int eflag, int vflag) {
     // transform from LAMMPS to metatomic System
     auto system = this->system_adaptor->system_from_lmp(
         mta_list,
+        vflag_global && !do_nc_stress,
         dtype,
         input_holders
     );

@@ -31,7 +31,11 @@
 #include "neigh_list.h"
 #include "neigh_request.h"
 
+#include <cassert>
+#include <cmath>
+#include <cstring>
 #include <map>
+#include <memory>
 #include <metatensor/dlpack/dlpack.h>
 #include <metatomic/metadata.hpp>
 #include <metatomic/utils.hpp>
@@ -42,7 +46,10 @@ using namespace LAMMPS_NS;
 MetatomicSystemAdaptor::MetatomicSystemAdaptor(LAMMPS *lmp, MetatomicSystemOptions options):
     Pointers(lmp),
     options_(std::move(options))
-{}
+{
+    this->strain = mta::dlpack_view(this->strain_buffer_, {3, 3});
+    this->atomic_types_ = mta::dlpack_view(this->atomic_types_buffer_.data(), {0});
+}
 
 void MetatomicSystemAdaptor::add_nl_request(double cutoff, const metatomic::PairListOptions& request) {
     if (cutoff > options_.interaction_range) {
@@ -92,24 +99,36 @@ void MetatomicSystemAdaptor::configure_neighbor_lists(NeighRequest* request, Com
 
         this->add_nl_request(cutoff, pair_list_options);
     }
+}
 
+std::array<std::array<double, 3>, 3> MetatomicSystemAdaptor::cell_inverse() {
+    // inverse of the cell matrix (cell vectors as rows), domain->h_inv is in Voigt order
+    const double* h_inv = domain->h_inv;
+    return {{
+        {h_inv[0], 0.0, 0.0},
+        {h_inv[5], h_inv[1], 0.0},
+        {h_inv[4], h_inv[3], h_inv[2]},
+    }};
 }
 
 static std::array<int32_t, 3> cell_shifts(
-    const double* h_inv,
+    const std::array<std::array<double, 3>, 3>& cell_inv,
     const std::array<double, 3>& pair_shift
 ) {
     auto shift_a = static_cast<int32_t>(std::round(
-        h_inv[0] * pair_shift[0] +
-        h_inv[5] * pair_shift[1] +
-        h_inv[4] * pair_shift[2]
+        cell_inv[0][0] * pair_shift[0] +
+        cell_inv[1][0] * pair_shift[1] +
+        cell_inv[2][0] * pair_shift[2]
     ));
     auto shift_b = static_cast<int32_t>(std::round(
-        h_inv[1] * pair_shift[1] +
-        h_inv[3] * pair_shift[2]
+        cell_inv[0][1] * pair_shift[0] +
+        cell_inv[1][1] * pair_shift[1] +
+        cell_inv[2][1] * pair_shift[2]
     ));
     auto shift_c = static_cast<int32_t>(std::round(
-        h_inv[2] * pair_shift[2]
+        cell_inv[0][2] * pair_shift[0] +
+        cell_inv[1][2] * pair_shift[1] +
+        cell_inv[2][2] * pair_shift[2]
     ));
 
     return {shift_a, shift_b, shift_c};
@@ -198,7 +217,7 @@ void MetatomicSystemAdaptor::guess_periodic_ghosts() {
     // closest to the subdomain center is chosen. This is deterministic
     // regardless of ghost array ordering (which is non-deterministic on
     // GPU) because ghost positions depend only on the original atom
-    // position and exact cell-vector shifts — both of which are
+    // position and exact cell-vector shifts, both of which are
     // order-independent. Picking the closest ghost also gives the most
     // natural representative for cell-shift calculations.
     double center[3];
@@ -291,6 +310,7 @@ void MetatomicSystemAdaptor::setup_neighbors(metatomic::System& system, NeighLis
     auto dtype = system.positions()->dl_tensor.dtype;
 
     double** x = atom->x;
+    auto cell_inv = this->cell_inverse();
 
     for (auto& nl: nl_requests_) {
         {
@@ -306,27 +326,19 @@ void MetatomicSystemAdaptor::setup_neighbors(metatomic::System& system, NeighLis
             for (int ii=0; ii<(list->inum + list->gnum); ii++) {
                 auto atom_i = list->ilist[ii];
                 auto original_atom_i = original_atom_id_[atom_i];
-                auto i_is_original = (atom_i == original_atom_i);
+                if (atom_i != original_atom_i) {
+                    // periodic ghost: its pairs are accounted for when we
+                    // process the corresponding original atoms
+                    continue;
+                }
 
                 auto neighbors = list->firstneigh[atom_i];
                 for (int jj=0; jj<list->numneigh[atom_i]; jj++) {
                     auto atom_j = neighbors[jj] & NEIGHMASK;
                     auto original_atom_j = original_atom_id_[atom_j];
-                    auto j_is_original = (atom_j == original_atom_j);
 
                     if (!full_list && original_atom_i > original_atom_j) {
                         // Remove extra pairs if the model requested half-lists
-                        continue;
-                    }
-
-                    if (!i_is_original && !j_is_original) {
-                        // both atoms are periodic ghosts, skip the pair
-                        continue;
-                    }
-
-                    if (!i_is_original && j_is_original) {
-                        // this pair will be accounted for when we will process
-                        // atom_j as the central atom
                         continue;
                     }
 
@@ -366,7 +378,7 @@ void MetatomicSystemAdaptor::setup_neighbors(metatomic::System& system, NeighLis
 
                     auto shift = std::array<int32_t, 3>{0, 0, 0};
                     if (pair_shift[0] != 0 || pair_shift[1] != 0 || pair_shift[2] != 0) {
-                        shift = cell_shifts(domain->h_inv, pair_shift);
+                        shift = cell_shifts(cell_inv, pair_shift);
 
                         if (!full_list && original_atom_i == original_atom_j) {
                             // If a half neighbors list has been requested, do
@@ -390,13 +402,13 @@ void MetatomicSystemAdaptor::setup_neighbors(metatomic::System& system, NeighLis
                                 // keeping the shifts indicated with `O` and
                                 // dropping the ones indicated with `X`
                                 //
-                                //  O O O │ O O O
-                                //  O O O │ O O O
-                                //  O O O │ O O O
-                                // ─X─X─X─┼─O─O─O─
-                                //  X X X │ X X X
-                                //  X X X │ X X X
-                                //  X X X │ X X X
+                                //  O O O | O O O
+                                //  O O O | O O O
+                                //  O O O | O O O
+                                // -X-X-X-+-O-O-O-
+                                //  X X X | X X X
+                                //  X X X | X X X
+                                //  X X X | X X X
                                 continue;
                             }
                         }
@@ -497,8 +509,31 @@ static void add_input(
     system.add_custom_data(name, std::move(tensor));
 }
 
+// Same as add_input<T>, with T given by the data type of the system
+template <typename F>
+static void add_input_with_system_dtype(
+    Error* error,
+    metatomic::System& system,
+    const std::vector<int>& atoms,
+    const std::string& name,
+    const std::string& property_name,
+    const std::string& unit,
+    int size,
+    F value
+) {
+    auto dtype = system.positions()->dl_tensor.dtype;
+    if (dtype.code == kDLFloat && dtype.bits == 64 && dtype.lanes == 1) {
+        add_input<double>(system, atoms, name, property_name, unit, size, value);
+    } else if (dtype.code == kDLFloat && dtype.bits == 32 && dtype.lanes == 1) {
+        add_input<float>(system, atoms, name, property_name, unit, size, value);
+    } else {
+        error->one(FLERR, "invalid dtype, this is a bug");
+    }
+}
+
 metatomic::System MetatomicSystemAdaptor::system_from_lmp(
     NeighList* list,
+    bool do_virial,
     DLDataType dtype,
     const std::map<std::string, metatomic::Quantity>& requested_inputs
 ) {
@@ -531,6 +566,11 @@ metatomic::System MetatomicSystemAdaptor::system_from_lmp(
     for (int i=0; i<n_system_atoms; i++) {
         atomic_types_buffer_[i] = atomic_types_buffer_[mta_to_lmp[i]];
     }
+
+    // views over the double buffers; these keep the LAMMPS data (before any
+    // dtype conversion) for gradient computations
+    this->positions = mta::dlpack_view(positions_buffer_.data(), {n_system_atoms, 3});
+    this->atomic_types_ = mta::dlpack_view(atomic_types_buffer_.data(), {n_system_atoms});
 
     // cell matrix of the simulation box, row-major 3x3 with the cell vectors
     // as rows: a = (xprd, 0, 0), b = (xy, yprd, 0), c = (xz, yz, zprd)
@@ -586,6 +626,9 @@ metatomic::System MetatomicSystemAdaptor::system_from_lmp(
         error->one(FLERR, "invalid dtype, this is a bug");
     }
 
+    // TODO RM
+    (void) do_virial;
+
     auto system = metatomic::System(
         metatomic_unit_map.at("position").at(update->unit_style),
         std::move(types_tensor),
@@ -597,47 +640,51 @@ metatomic::System MetatomicSystemAdaptor::system_from_lmp(
     this->setup_neighbors(system, list);
 
     for (const auto& [name, input]: requested_inputs) {
-        this->add_requested_input(system, name);
+        // the name can include a variant, as in "velocity/variant"
+        auto quantity = name.substr(0, name.find('/'));
+        if (quantity == "mass") {
+            add_masses(system, name);
+        } else if (quantity == "momentum") {
+            add_momenta(system, name);
+        } else if (quantity == "velocity") {
+            add_velocities(system, name);
+        } else {
+            error->all(FLERR, "pair_style metatomic: the model requested an unsupported additional input '{}'", name);
+        }
     }
 
     return system;
 }
 
-void MetatomicSystemAdaptor::add_requested_input(metatomic::System& system, const std::string& name) {
+// The functions below gather the values for the atoms included in the metatomic
+// system, converting to the system dtype on the fly. TODO RM: expand to GPU
+
+void MetatomicSystemAdaptor::add_masses(metatomic::System& system, std::string name) {
+    double* rmass = atom->rmass;
+    double* mass = atom->mass;
+    int* type = atom->type;
+
+    auto unit = metatomic_unit_map.at("mass").at(update->unit_style);
+    add_input_with_system_dtype(error, system, mta_to_lmp, name, "mass", unit, 1,
+        [&](int i, int) { return rmass ? rmass[i] : mass[type[i]]; });
+}
+
+void MetatomicSystemAdaptor::add_momenta(metatomic::System& system, std::string name) {
     double* rmass = atom->rmass;
     double* mass = atom->mass;
     double** v = atom->v;
     int* type = atom->type;
 
-    auto get_mass = [&](int i) { return rmass ? rmass[i] : mass[type[i]]; };
+    auto mass_unit = metatomic_unit_map.at("mass").at(update->unit_style);
+    auto velocity_unit = metatomic_unit_map.at("velocity").at(update->unit_style);
+    add_input_with_system_dtype(error, system, mta_to_lmp, name, "momentum", mass_unit + "*" + velocity_unit, 3,
+        [&](int i, int d) { return (rmass ? rmass[i] : mass[type[i]]) * v[i][d]; });
+}
 
-    // gather the values for the atoms included in the metatomic system,
-    // converting to the system dtype on the fly.
-    // TODO RM: expand to GPU
-    auto add = [&](const std::string& property, const std::string& unit, int size, auto value) {
-        auto dtype = system.positions()->dl_tensor.dtype;
-        if (dtype.code == kDLFloat && dtype.bits == 64 && dtype.lanes == 1) {
-            add_input<double>(system, mta_to_lmp, name, property, unit, size, value);
-        } else if (dtype.code == kDLFloat && dtype.bits == 32 && dtype.lanes == 1) {
-            add_input<float>(system, mta_to_lmp, name, property, unit, size, value);
-        } else {
-            error->one(FLERR, "invalid dtype, this is a bug");
-        }
-    };
+void MetatomicSystemAdaptor::add_velocities(metatomic::System& system, std::string name) {
+    double** v = atom->v;
 
-    // the name can include a variant, as in "velocity/variant"
-    auto quantity = name.substr(0, name.find('/'));
-    if (quantity == "mass") {
-        auto unit = metatomic_unit_map.at("mass").at(update->unit_style);
-        add(quantity, unit, 1, [&](int i, int) { return get_mass(i); });
-    } else if (quantity == "momentum") {
-        auto mass_unit = metatomic_unit_map.at("mass").at(update->unit_style);
-        auto velocity_unit = metatomic_unit_map.at("velocity").at(update->unit_style);
-        add(quantity, mass_unit + "*" + velocity_unit, 3, [&](int i, int d) { return get_mass(i) * v[i][d]; });
-    } else if (quantity == "velocity") {
-        auto unit = metatomic_unit_map.at("velocity").at(update->unit_style);
-        add(quantity, unit, 3, [&](int i, int d) { return v[i][d]; });
-    } else {
-        error->all(FLERR, "pair_style metatomic: the model requested an unsupported additional input '{}'", name);
-    }
+    auto unit = metatomic_unit_map.at("velocity").at(update->unit_style);
+    add_input_with_system_dtype(error, system, mta_to_lmp, name, "velocity", unit, 3,
+        [&](int i, int d) { return v[i][d]; });
 }

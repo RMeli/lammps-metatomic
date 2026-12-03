@@ -18,11 +18,11 @@
 #include <metatomic/utils.hpp>
 #include <vector>
 #include <array>
+#include <map>
 #include <string>
+#include <unordered_map>
 
 #include "pointers.h"
-#include "pair.h"
-#include "neigh_list.h"
 
 #include <metatomic.hpp>
 
@@ -30,6 +30,8 @@
 namespace LAMMPS_NS {
 
 struct CommonMetatomicData;
+class NeighList;
+class NeighRequest;
 
 struct MetatomicSystemOptions {
     // Mapping from LAMMPS types to metatomic types.
@@ -39,6 +41,8 @@ struct MetatomicSystemOptions {
     double interaction_range;
     // should we run extra checks on the neighbor lists?
     bool check_consistency;
+    // should the positions and strain require grad?
+    bool requires_grad;
 };
 
 // data for metatomic neighbors lists
@@ -77,12 +81,27 @@ public:
     // responsible for moving it to/from the GPU if it runs on one.
     virtual metatomic::System system_from_lmp(
         NeighList* list,
+        bool do_virial,
         DLDataType dtype,
         const std::map<std::string, metatomic::Quantity>& requested_inputs
     );
 
-    // Add masses, momenta or velocities as extra data to this system
-    virtual void add_requested_input(metatomic::System& system, const std::string& name);
+    // Add masses as extra data to this system, only for atoms which are not
+    // periodic images of other atoms
+    virtual void add_masses(metatomic::System& system, std::string name);
+    // Add momenta as extra data to this system, only for atoms which are not
+    // periodic images of other atoms
+    virtual void add_momenta(metatomic::System& system, std::string name);
+    // Add velocities as extra data to this system, only for atoms which are not
+    // periodic images of other atoms
+    virtual void add_velocities(metatomic::System& system, std::string name);
+
+    // Explicit strain for virial calculations. This uses the same dtype/device
+    // as LAMMPS data (positions, ...)
+    metatomic::DLPackTensor strain;
+    // keep the positions as coming from LAMMPS (before any dtype/device
+    // conversion) to access its gradient
+    metatomic::DLPackTensor positions;
 
     // LAMMPS atom id for all atoms in the metatomic system.
     std::vector<int> mta_to_lmp;
@@ -95,13 +114,21 @@ public:
     // to identify them to avoid duplicated pairs in the neighbor lists.
     void guess_periodic_ghosts();
 
+    /// Inverse of the cell matrix of the system, used to compute the cell
+    /// shifts of neighbor pairs.
+    std::array<std::array<double, 3>, 3> cell_inverse();
+
     // options for this system adaptor
     MetatomicSystemOptions options_;
 
     // allocations caches for all the NL requested by the model
     std::vector<MetatomicNeighborsData> nl_requests_;
     // atomic types of the atoms included in the metatomic system
+    metatomic::DLPackTensor atomic_types_;
     std::vector<int32_t> atomic_types_buffer_;
+
+    // strain buffer
+    double strain_buffer_[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
 
     // gathered positions of the atoms included in the metatomic system (i.e.
     // after dropping periodic-image duplicates)
