@@ -84,15 +84,8 @@ public:
         const std::map<std::string, metatomic::Quantity>& requested_inputs
     );
 
-    // Add masses as extra data to this system, only for atoms which are not
-    // periodic images of other atoms
-    virtual void add_masses(metatomic::System& system, std::string name);
-    // Add momenta as extra data to this system, only for atoms which are not
-    // periodic images of other atoms
-    virtual void add_momenta(metatomic::System& system, std::string name);
-    // Add velocities as extra data to this system, only for atoms which are not
-    // periodic images of other atoms
-    virtual void add_velocities(metatomic::System& system, std::string name);
+    // Add masses, momenta or velocities as extra data to this system
+    virtual void add_requested_input(metatomic::System& system, const std::string& name);
 
     // Explicit strain for virial calculations. This uses the same dtype/device
     // as LAMMPS data (positions, …)
@@ -141,16 +134,6 @@ public:
     // LAMMPS-Memory-owned and grown as needed.
     float* positions_f32_buffer_ = nullptr;
     float cell_f32_buffer_[9] = {0};
-
-    // LAMMPS-Memory-owned staging buffers for the additional inputs (masses,
-    // momenta, velocities) requested by the model, gathered with `mta_to_lmp`
-    // and converted to the system dtype (f32 staging when needed).
-    double* masses_f64_buffer_ = nullptr;
-    float* masses_f32_buffer_ = nullptr;
-    double* momenta_f64_buffer_ = nullptr;
-    float* momenta_f32_buffer_ = nullptr;
-    double* velocities_f64_buffer_ = nullptr;
-    float* velocities_f32_buffer_ = nullptr;
 
     // Original atom id for all atoms in the LAMMPS system.
     //

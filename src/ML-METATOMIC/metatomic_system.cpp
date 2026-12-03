@@ -62,21 +62,9 @@ MetatomicSystemAdaptor::~MetatomicSystemAdaptor() {
     memory->destroy(this->strain_buffer_);
     memory->destroy(this->atomic_types_buffer_);
     memory->destroy(this->positions_buffer_);
-    memory->destroy(this->masses_f64_buffer_);
-    memory->destroy(this->masses_f32_buffer_);
-    memory->destroy(this->momenta_f64_buffer_);
-    memory->destroy(this->momenta_f32_buffer_);
-    memory->destroy(this->velocities_f64_buffer_);
-    memory->destroy(this->velocities_f32_buffer_);
     this->strain_buffer_ = nullptr;
     this->atomic_types_buffer_ = nullptr;
     this->positions_buffer_ = nullptr;
-    this->masses_f64_buffer_ = nullptr;
-    this->masses_f32_buffer_ = nullptr;
-    this->momenta_f64_buffer_ = nullptr;
-    this->momenta_f32_buffer_ = nullptr;
-    this->velocities_f64_buffer_ = nullptr;
-    this->velocities_f32_buffer_ = nullptr;
 }
 
 void MetatomicSystemAdaptor::add_nl_request(double cutoff, const metatomic::PairListOptions& request) {
@@ -152,7 +140,7 @@ static std::array<int32_t, 3> cell_shifts(
 
 template <typename T>
 static metatensor::TensorMap make_per_atom_tensormap(
-    T *data,
+    std::vector<T> data,
     std::vector<uintptr_t> shape,
     const std::string &property_name,
     const std::vector<std::string> &component_names
@@ -191,7 +179,7 @@ static metatensor::TensorMap make_per_atom_tensormap(
 
     shape.push_back(1);
     auto values = std::unique_ptr<metatensor::DataArrayBase>(
-        std::make_unique<mta::LmpDataArray<T>>(data, std::move(shape))
+        std::make_unique<metatensor::SimpleDataArray<T>>(std::move(shape), std::move(data))
     );
 
     auto block = metatensor::TensorBlock(
@@ -503,6 +491,38 @@ void MetatomicSystemAdaptor::setup_neighbors(metatomic::System& system, NeighLis
     }
 }
 
+// Add per-atom custom data to the system, with `size` values for each of the
+// `atoms`
+template <typename T, typename F>
+static void add_input(
+    metatomic::System& system,
+    const std::vector<int>& atoms,
+    const std::string& name,
+    const std::string& property_name,
+    const std::string& unit,
+    int size,
+    F value
+) {
+    auto n_atoms = atoms.size();
+    auto data = std::vector<T>(n_atoms * size);
+    for (size_t i = 0; i < n_atoms; i++) {
+        for (int d = 0; d < size; d++) {
+            data[i * size + d] = static_cast<T>(value(atoms[i], d));
+        }
+    }
+
+    auto shape = std::vector<uintptr_t>{n_atoms};
+    auto components = std::vector<std::string>();
+    if (size > 1) {
+        shape.push_back(size);
+        components.emplace_back("xyz");
+    }
+
+    auto tensor = make_per_atom_tensormap(std::move(data), shape, property_name, components);
+    tensor.set_info("unit", unit);
+    system.add_custom_data(name, std::move(tensor));
+}
+
 metatomic::System MetatomicSystemAdaptor::system_from_lmp(
     NeighList* list,
     bool do_virial,
@@ -612,159 +632,47 @@ metatomic::System MetatomicSystemAdaptor::system_from_lmp(
     this->setup_neighbors(system, list);
 
     for (const auto& [name, input]: requested_inputs) {
-        if (name == "mass" || name == "masses") {
-            add_masses(system, name);
-        } else if (name == "momentum" || name == "momenta") {
-            add_momenta(system, name);
-        } else if (name == "velocity" || name == "velocities") {
-            add_velocities(system, name);
-        } else {
-            error->all(FLERR, "compute metatomic: the model requested an unsupported additional input '{}'", name);
-        }
+        this->add_requested_input(system, name);
     }
 
     return system;
 }
 
-void MetatomicSystemAdaptor::add_masses(metatomic::System& system, std::string name) {
-    double* rmass = atom->rmass;
-    double* mass = atom->mass;
-    int* type = atom->type;
-
-    auto n_system_atoms = static_cast<int>(mta_to_lmp.size());
-    auto dtype = system.positions()->dl_tensor.dtype;
-
-    // gather the masses of the atoms included in the metatomic system,
-    // converting to the system dtype on the fly. TODO RM: expand to GPU
-    if (dtype.code == kDLFloat && dtype.bits == 64 && dtype.lanes == 1) {
-        memory->grow(masses_f64_buffer_, n_system_atoms, "metatomic:masses_f64");
-        for (int i=0; i<n_system_atoms; i++) {
-            auto j = mta_to_lmp[i];
-            masses_f64_buffer_[i] = rmass ? rmass[j] : mass[type[j]];
-        }
-        auto tensor = make_per_atom_tensormap(
-            masses_f64_buffer_, {static_cast<uintptr_t>(n_system_atoms)}, "mass", {}
-        );
-        auto unit = metatomic_unit_map.at("mass").at(update->unit_style);
-        tensor.set_info("unit", unit);
-        assert(name == "mass" || name == "masses");
-        system.add_custom_data(name, std::move(tensor));
-    } else if (dtype.code == kDLFloat && dtype.bits == 32 && dtype.lanes == 1) {
-        memory->grow(masses_f32_buffer_, n_system_atoms, "metatomic:masses_f32");
-        for (int i=0; i<n_system_atoms; i++) {
-            auto j = mta_to_lmp[i];
-            masses_f32_buffer_[i] = static_cast<float>(rmass ? rmass[j] : mass[type[j]]);
-        }
-        auto tensor = make_per_atom_tensormap(
-            masses_f32_buffer_, {static_cast<uintptr_t>(n_system_atoms)}, "mass", {}
-        );
-        auto unit = metatomic_unit_map.at("mass").at(update->unit_style);
-        tensor.set_info("unit", unit);
-        assert(name == "mass" || name == "masses");
-        system.add_custom_data(name, std::move(tensor));
-    } else {
-        error->one(FLERR, "invalid dtype, this is a bug");
-    }
-}
-
-
-void MetatomicSystemAdaptor::add_momenta(metatomic::System& system, std::string name) {
+void MetatomicSystemAdaptor::add_requested_input(metatomic::System& system, const std::string& name) {
     double* rmass = atom->rmass;
     double* mass = atom->mass;
     double** v = atom->v;
     int* type = atom->type;
 
-    auto n_system_atoms = static_cast<int>(mta_to_lmp.size());
-    auto dtype = system.positions()->dl_tensor.dtype;
+    auto get_mass = [&](int i) { return rmass ? rmass[i] : mass[type[i]]; };
 
-    // gather the momenta of the atoms included in the metatomic system,
-    // converting to the system dtype on the fly. TODO RM: expand to GPU
-    if (dtype.code == kDLFloat && dtype.bits == 64 && dtype.lanes == 1) {
-        memory->grow(momenta_f64_buffer_, 3 * n_system_atoms, "metatomic:momenta_f64");
-        for (int i=0; i<n_system_atoms; i++) {
-            auto j = mta_to_lmp[i];
-            double m = rmass ? rmass[j] : mass[type[j]];
-            momenta_f64_buffer_[3*i]   = m * v[j][0];
-            momenta_f64_buffer_[3*i+1] = m * v[j][1];
-            momenta_f64_buffer_[3*i+2] = m * v[j][2];
+    // gather the values for the atoms included in the metatomic system,
+    // converting to the system dtype on the fly.
+    // TODO RM: expand to GPU
+    auto add = [&](const std::string& property, const std::string& unit, int size, auto value) {
+        auto dtype = system.positions()->dl_tensor.dtype;
+        if (dtype.code == kDLFloat && dtype.bits == 64 && dtype.lanes == 1) {
+            add_input<double>(system, mta_to_lmp, name, property, unit, size, value);
+        } else if (dtype.code == kDLFloat && dtype.bits == 32 && dtype.lanes == 1) {
+            add_input<float>(system, mta_to_lmp, name, property, unit, size, value);
+        } else {
+            error->one(FLERR, "invalid dtype, this is a bug");
         }
-        auto tensor = make_per_atom_tensormap(
-            momenta_f64_buffer_,
-            {static_cast<uintptr_t>(n_system_atoms), 3},
-            "momentum", {"xyz"}
-        );
+    };
+
+    // the name can include a variant, as in "velocity/variant"
+    auto quantity = name.substr(0, name.find('/'));
+    if (quantity == "mass") {
+        auto unit = metatomic_unit_map.at("mass").at(update->unit_style);
+        add(quantity, unit, 1, [&](int i, int) { return get_mass(i); });
+    } else if (quantity == "momentum") {
         auto mass_unit = metatomic_unit_map.at("mass").at(update->unit_style);
         auto velocity_unit = metatomic_unit_map.at("velocity").at(update->unit_style);
-        tensor.set_info("unit", mass_unit + "*" + velocity_unit);
-        assert(name == "momentum" || name == "momenta");
-        system.add_custom_data(name, std::move(tensor));
-    } else if (dtype.code == kDLFloat && dtype.bits == 32 && dtype.lanes == 1) {
-        memory->grow(momenta_f32_buffer_, 3 * n_system_atoms, "metatomic:momenta_f32");
-        for (int i=0; i<n_system_atoms; i++) {
-            auto j = mta_to_lmp[i];
-            double m = rmass ? rmass[j] : mass[type[j]];
-            momenta_f32_buffer_[3*i]   = static_cast<float>(m * v[j][0]);
-            momenta_f32_buffer_[3*i+1] = static_cast<float>(m * v[j][1]);
-            momenta_f32_buffer_[3*i+2] = static_cast<float>(m * v[j][2]);
-        }
-        auto tensor = make_per_atom_tensormap(
-            momenta_f32_buffer_,
-            {static_cast<uintptr_t>(n_system_atoms), 3},
-            "momentum", {"xyz"}
-        );
-        auto mass_unit = metatomic_unit_map.at("mass").at(update->unit_style);
-        auto velocity_unit = metatomic_unit_map.at("velocity").at(update->unit_style);
-        tensor.set_info("unit", mass_unit + "*" + velocity_unit);
-        assert(name == "momentum" || name == "momenta");
-        system.add_custom_data(name, std::move(tensor));
-    } else {
-        error->one(FLERR, "invalid dtype, this is a bug");
-    }
-}
-
-void MetatomicSystemAdaptor::add_velocities(metatomic::System& system, std::string name) {
-    double** v = atom->v;
-
-    auto n_system_atoms = static_cast<int>(mta_to_lmp.size());
-    auto dtype = system.positions()->dl_tensor.dtype;
-
-    // gather the velocities of the atoms included in the metatomic system,
-    // converting to the system dtype on the fly. TODO RM: expand to GPU
-    if (dtype.code == kDLFloat && dtype.bits == 64 && dtype.lanes == 1) {
-        memory->grow(velocities_f64_buffer_, 3 * n_system_atoms, "metatomic:velocities_f64");
-        for (int i=0; i<n_system_atoms; i++) {
-            auto j = mta_to_lmp[i];
-            velocities_f64_buffer_[3*i]   = v[j][0];
-            velocities_f64_buffer_[3*i+1] = v[j][1];
-            velocities_f64_buffer_[3*i+2] = v[j][2];
-        }
-        auto tensor = make_per_atom_tensormap(
-            velocities_f64_buffer_,
-            {static_cast<uintptr_t>(n_system_atoms), 3},
-            "velocity", {"xyz"}
-        );
+        add(quantity, mass_unit + "*" + velocity_unit, 3, [&](int i, int d) { return get_mass(i) * v[i][d]; });
+    } else if (quantity == "velocity") {
         auto unit = metatomic_unit_map.at("velocity").at(update->unit_style);
-        tensor.set_info("unit", unit);
-        assert(name == "velocity" || name == "velocities");
-        system.add_custom_data(name, std::move(tensor));
-    } else if (dtype.code == kDLFloat && dtype.bits == 32 && dtype.lanes == 1) {
-        memory->grow(velocities_f32_buffer_, 3 * n_system_atoms, "metatomic:velocities_f32");
-        for (int i=0; i<n_system_atoms; i++) {
-            auto j = mta_to_lmp[i];
-            velocities_f32_buffer_[3*i]   = static_cast<float>(v[j][0]);
-            velocities_f32_buffer_[3*i+1] = static_cast<float>(v[j][1]);
-            velocities_f32_buffer_[3*i+2] = static_cast<float>(v[j][2]);
-        }
-        auto tensor = make_per_atom_tensormap(
-            velocities_f32_buffer_,
-            {static_cast<uintptr_t>(n_system_atoms), 3},
-            "velocity", {"xyz"}
-        );
-        auto unit = metatomic_unit_map.at("velocity").at(update->unit_style);
-        tensor.set_info("unit", unit);
-        assert(name == "velocity" || name == "velocities");
-        system.add_custom_data(name, std::move(tensor));
+        add(quantity, unit, 3, [&](int i, int d) { return v[i][d]; });
     } else {
-        error->one(FLERR, "invalid dtype, this is a bug");
+        error->all(FLERR, "pair_style metatomic: the model requested an unsupported additional input '{}'", name);
     }
 }
