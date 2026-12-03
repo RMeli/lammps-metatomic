@@ -9,13 +9,18 @@ create_atoms 1 box
 
 mass 1 58.693
 
-velocity all create 123 42
+velocity all create 123 42 loop geom
 
-pair_style metatomic nickel-lj.pt uncertainty_threshold off
-# pair_style metatomic nickel-lj-extensions.pt extensions collected-extensions/
+# This uses the Lennard-Jones test plugin installed with metatomic
+variable plugin index ./metatomic-lj-plugin.so
+variable options string "sigma 1.5808 epsilon 0.1729 cutoff 6.5 atomic_type 28 length_unit angstrom energy_unit eV"
+
+pair_style metatomic metatomic-lj-model extensions ${plugin} options ${options}
 pair_coeff * * 28
 
-# pair_style hybrid/scaled 0.5 metatomic_1 nickel-lj.pt 0.5 metatomic_2 nickel-lj.pt
+# pair_style hybrid/scaled &
+#     0.5 metatomic_1 metatomic-lj-model extensions ${plugin} options ${options} &
+#     0.5 metatomic_2 metatomic-lj-model extensions ${plugin} options ${options}
 # pair_coeff * * metatomic_1 28
 # pair_coeff * * metatomic_2 28
 
