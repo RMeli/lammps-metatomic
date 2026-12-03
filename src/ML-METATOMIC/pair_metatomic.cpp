@@ -464,9 +464,9 @@ void PairMetatomic::settings(int argc, char ** argv) {
         }
     }
 
-    // Check the user-requested device against the model's supported devices;
-    // LAMMPS itself always runs on the CPU, moving data to/from a GPU is up
-    // to the model.
+    // The 'device' keyword only checks that the model supports this device, it
+    // does not select where the model runs: LAMMPS gives it data on the CPU,
+    // and moving this data to/from a GPU is up to the model.
     mta_data->check_requested_device(lmp, requested_device, "pair_style metatomic");
 }
 

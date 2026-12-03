@@ -43,7 +43,7 @@ struct CommonMetatomicData {
       const std::map<std::string, std::string>& model_options = {}
    );
 
-   // check device requested by the user against the supported devices
+   // check that the model supports the device requested by the user, if any
    void check_requested_device(LAMMPS* lmp, const char* requested, const char* cmd_name) const;
 
    // resolve the dtype (float32/float64) requested by the model
