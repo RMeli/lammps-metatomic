@@ -24,9 +24,6 @@
 #include "pair.h"
 #include "neigh_list.h"
 
-// TODO RM: fix nlohmann
-#include "json.h"
-namespace nlohmann = ::nlohmann_lmp;
 #include <metatomic.hpp>
 
 

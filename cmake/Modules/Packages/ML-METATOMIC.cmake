@@ -64,3 +64,9 @@ endif()
 ################ lammps target modifications ################
 
 target_link_libraries(lammps PUBLIC metatomic metatensor)
+
+# metatomic headers need nlohmann/json.hpp
+# This needs to be found before the (renamed) copy bundled with LAMMPS
+target_include_directories(lammps BEFORE PRIVATE
+    $<TARGET_PROPERTY:${METATOMIC_NLOHMANN_JSON_LIBRARY},INTERFACE_INCLUDE_DIRECTORIES>
+)

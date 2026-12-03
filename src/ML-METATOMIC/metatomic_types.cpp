@@ -27,8 +27,7 @@
 #include <optional>
 #include <string>
 
-#include "json.h"
-namespace nlohmann = ::nlohmann_lmp;
+#include <nlohmann/json.hpp>
 
 #include <metatomic/metadata.hpp>
 #include <metatomic/plugin.hpp>

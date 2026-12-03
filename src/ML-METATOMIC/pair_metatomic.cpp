@@ -35,10 +35,6 @@
 #include <optional>
 #include <string>
 
-// TODO RM: fix nlohmann
-#include "json.h"
-namespace nlohmann = ::nlohmann_lmp;
-
 #include <metatomic/model.hpp>
 #include <metatensor.hpp>
 
