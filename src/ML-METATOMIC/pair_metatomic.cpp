@@ -139,15 +139,25 @@ static bool has_gradient(
     });
 }
 
-// Copy values of a block to a vector of doubles
-static std::vector<double> block_values(metatensor::TensorBlock& block, bool is_float32) {
-    auto copy = [](const auto& array) {
+// Copy values of a block to a vector of doubles, checking that the model
+// returned `expected` values for the quantity `name`
+static std::vector<double> block_values(
+    Error* error,
+    metatensor::TensorBlock& block,
+    bool is_float32,
+    size_t expected,
+    const std::string& name
+) {
+    auto copy = [&](const auto& array) {
         if (!array.is_contiguous()) {
-            throw std::runtime_error("the model returned a non-contiguous array");
+            error->one(FLERR, "the model returned a non-contiguous array for '{}'", name);
         }
         size_t count = 1;
         for (auto extent: array.shape()) {
             count *= extent;
+        }
+        if (count != expected) {
+            error->one(FLERR, "the model returned {} values for '{}', expected {}", count, name, expected);
         }
         return std::vector<double>(array.data(), array.data() + count);
     };
@@ -155,14 +165,23 @@ static std::vector<double> block_values(metatensor::TensorBlock& block, bool is_
     return is_float32 ? copy(block.values<float>()) : copy(block.values<double>());
 }
 
-// Get the atoms for all samples of a block
-static std::vector<int32_t> block_atoms(const metatensor::Labels& samples) {
+// Get the atoms for all samples of a block, checking that they are all
+// between 0 and `n_atoms`
+static std::vector<int32_t> block_atoms(
+    Error* error,
+    const metatensor::Labels& samples,
+    size_t n_atoms,
+    const std::string& name
+) {
     const auto values = samples.values_cpu();
     const auto size = samples.size();
 
     auto atoms = std::vector<int32_t>(samples.count());
     for (size_t i=0; i<atoms.size(); i++) {
         atoms[i] = values.data()[i * size + size - 1];
+        if (atoms[i] < 0 || static_cast<size_t>(atoms[i]) >= n_atoms) {
+            error->one(FLERR, "the model returned an invalid atom index {} for '{}'", atoms[i], name);
+        }
     }
     return atoms;
 }
@@ -785,8 +804,8 @@ void PairMetatomic::compute(int eflag, int vflag) {
     auto uncertainty = outputs.find({mta_data->energy_uq_key, metatomic::SampleKind::Atom});
     if (uncertainty != outputs.end()) {
         auto block = uncertainty->second.block_by_id(0);
-        auto values = block_values(block, is_float32);
-        auto atoms = block_atoms(block.samples());
+        auto atoms = block_atoms(error, block.samples(), atom->nlocal, mta_data->energy_uq_key);
+        auto values = block_values(error, block, is_float32, atoms.size(), mta_data->energy_uq_key);
 
         // only print the first 10 atoms above the threshold to avoid flooding
         // the output
@@ -822,9 +841,8 @@ void PairMetatomic::compute(int eflag, int vflag) {
         // store the energy if requested
         if (eflag_atom) {
             auto block = outputs.at({mta_data->energy_key, metatomic::SampleKind::Atom}).block_by_id(0);
-            auto values = block_values(block, is_float32);
-            auto atoms = block_atoms(block.samples());
-            assert(atoms.size() == values.size());
+            auto atoms = block_atoms(error, block.samples(), atom->nlocal, mta_data->energy_key);
+            auto values = block_values(error, block, is_float32, atoms.size(), mta_data->energy_key);
 
             for (size_t i=0; i<atoms.size(); i++) {
                 auto atom_i = mta_to_lmp[atoms[i]];
@@ -834,7 +852,7 @@ void PairMetatomic::compute(int eflag, int vflag) {
 
         if (eflag_global) {
             auto block = outputs.at({mta_data->energy_key, metatomic::SampleKind::System}).block_by_id(0);
-            auto values = block_values(block, is_float32);
+            auto values = block_values(error, block, is_float32, 1, mta_data->energy_key);
 
             auto sum = 0.0;
             for (auto value: values) {
@@ -848,8 +866,8 @@ void PairMetatomic::compute(int eflag, int vflag) {
         auto forces_buffer = std::vector<double>(3 * mta_to_lmp.size(), 0.0);
         if (do_nc_forces) {
             auto block = outputs.at({mta_data->nc_forces_key, metatomic::SampleKind::Atom}).block_by_id(0);
-            auto values = block_values(block, is_float32);
-            auto atoms = block_atoms(block.samples());
+            auto atoms = block_atoms(error, block.samples(), atom->nlocal, mta_data->nc_forces_key);
+            auto values = block_values(error, block, is_float32, 3 * atoms.size(), mta_data->nc_forces_key);
 
             for (size_t i=0; i<atoms.size(); i++) {
                 for (size_t k=0; k<3; k++) {
@@ -861,8 +879,8 @@ void PairMetatomic::compute(int eflag, int vflag) {
             // contain multiple entries for the same atom
             auto block = outputs.at({mta_data->energy_key, metatomic::SampleKind::System}).block_by_id(0);
             auto gradient = block.gradient("positions");
-            auto values = block_values(gradient, is_float32);
-            auto atoms = block_atoms(gradient.samples());
+            auto atoms = block_atoms(error, gradient.samples(), mta_to_lmp.size(), mta_data->energy_key);
+            auto values = block_values(error, gradient, is_float32, 3 * atoms.size(), mta_data->energy_key);
 
             for (size_t i=0; i<atoms.size(); i++) {
                 for (size_t k=0; k<3; k++) {
@@ -879,7 +897,7 @@ void PairMetatomic::compute(int eflag, int vflag) {
             auto virial_matrix = std::vector<double>(9, 0.0);
             if (do_nc_stress) {
                 auto block = outputs.at({mta_data->nc_stress_key, metatomic::SampleKind::System}).block_by_id(0);
-                auto values = block_values(block, is_float32);
+                auto values = block_values(error, block, is_float32, 9, mta_data->nc_stress_key);
 
                 // virial = - stress * volume
                 for (size_t i=0; i<9; i++) {
@@ -889,10 +907,10 @@ void PairMetatomic::compute(int eflag, int vflag) {
                 // the virial is the opposite of the gradient of the energy w.r.t. strain
                 auto block = outputs.at({mta_data->energy_key, metatomic::SampleKind::System}).block_by_id(0);
                 auto gradient = block.gradient("strain");
-                auto values = block_values(gradient, is_float32);
+                auto values = block_values(error, gradient, is_float32, 9, mta_data->energy_key);
 
-                for (size_t i=0; i<values.size(); i++) {
-                    virial_matrix[i % 9] -= values[i];
+                for (size_t i=0; i<9; i++) {
+                    virial_matrix[i] -= values[i];
                 }
             }
 
