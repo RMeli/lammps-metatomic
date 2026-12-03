@@ -78,8 +78,8 @@ DLManagedTensorVersioned *make_view(T *data, const std::vector<uintptr_t> &shape
 
     const auto ndim = ctx->shape.size();
     ctx->strides.assign(ndim, 1);
-    for (size_t i = ndim - 1; i > 0; --i)
-        ctx->strides[i - 1] = ctx->strides[i] * ctx->shape[i];
+    for (size_t i = ndim; i > 1; --i)
+        ctx->strides[i - 2] = ctx->strides[i - 1] * ctx->shape[i - 1];
 
     auto managed = std::make_unique<DLManagedTensorVersioned>();
     managed->version = DLPackVersion{DLPACK_MAJOR_VERSION, DLPACK_MINOR_VERSION};
@@ -211,6 +211,18 @@ public:
         for (int32_t i = 0; i < dl.ndim; i++) {
             shape.push_back(static_cast<uintptr_t>(dl.shape[i]));
             count *= static_cast<size_t>(dl.shape[i]);
+        }
+
+        // the data is copied as a single block, so it must be contiguous and row-major
+        if (dl.strides != nullptr && count != 0) {
+            auto stride = int64_t{1};
+            for (int32_t i = dl.ndim - 1; i >= 0; i--) {
+                if (dl.shape[i] != 1 && dl.strides[i] != stride) {
+                    throw metatensor::Error(
+                        "LmpDataArray::from_dlpack only supports contiguous row-major data");
+                }
+                stride *= dl.shape[i];
+            }
         }
 
         auto first = static_cast<const char *>(dl.data) + dl.byte_offset;
