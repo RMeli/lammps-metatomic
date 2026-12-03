@@ -183,6 +183,13 @@ void CommonMetatomicData::resolve_max_cutoff(LAMMPS* lmp) {
             auto cutoff = options.cutoff() * this->model_to_lammps_length();
             this->max_cutoff = std::max(this->max_cutoff, cutoff);
         }
+
+        if (this->max_cutoff < 0) {
+            lmp->error->all(FLERR,
+                "interaction_range is infinite for this model and it does not "
+                "request any neighbor list, which is not supported"
+            );
+        }
     } else {
         this->max_cutoff = range;
     }
