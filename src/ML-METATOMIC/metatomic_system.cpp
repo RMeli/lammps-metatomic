@@ -649,7 +649,7 @@ metatomic::System MetatomicSystemAdaptor::system_from_lmp(
         } else if (quantity == "velocity") {
             add_velocities(system, name);
         } else {
-            error->all(FLERR, "pair_style metatomic: the model requested an unsupported additional input '{}'", name);
+            error->one(FLERR, "pair_style metatomic: the model requested an unsupported additional input '{}'", name);
         }
     }
 

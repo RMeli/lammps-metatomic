@@ -632,6 +632,10 @@ void PairMetatomic::compute(int eflag, int vflag) {
 
     ev_init(eflag, vflag);
 
+    if (vflag_atom) {
+        error->all(FLERR, "per atom virial is not implemented");
+    }
+
     // we need an energy output if the energy was explicitly requested (through
     // `eflag_either`), or when running in standard/conservative mode, because
     // we'll get the forces and stress as the gradient of the energy.
@@ -724,6 +728,12 @@ void PairMetatomic::compute(int eflag, int vflag) {
 
     // deal with the model requested inputs
     auto input_holders = mta_data->collect_requested_inputs(requested_outputs);
+
+    // there is nothing to compute for domains without atoms. This has to come
+    // after the checks above, since all MPI ranks must take part in them.
+    if (atom->nlocal == 0) {
+        return;
+    }
 
     // transform from LAMMPS to metatomic System
     auto system = this->system_adaptor->system_from_lmp(
@@ -893,10 +903,6 @@ void PairMetatomic::compute(int eflag, int vflag) {
             virial[3] += this->scale * 0.5 * (virial_matrix[1] + virial_matrix[3]);
             virial[4] += this->scale * 0.5 * (virial_matrix[2] + virial_matrix[6]);
             virial[5] += this->scale * 0.5 * (virial_matrix[5] + virial_matrix[7]);
-        }
-
-        if (vflag_atom) {
-            error->one(FLERR, "per atom virial is not implemented");
         }
     }
 }
