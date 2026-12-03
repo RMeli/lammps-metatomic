@@ -34,6 +34,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 
 #include <metatomic/model.hpp>
 #include <metatensor.hpp>
@@ -649,8 +650,9 @@ void PairMetatomic::compute(int eflag, int vflag) {
 
     auto requested_outputs = std::vector<metatomic::Quantity>();
 
-    if (eflag_either || need_energy_gradient) {
-        auto kind = eflag_atom ? metatomic::SampleKind::Atom : metatomic::SampleKind::System;
+    // total energy of the system, and its gradients
+    if (eflag_global || need_energy_gradient) {
+        auto kind = metatomic::SampleKind::System;
         auto builder = metatomic::Quantity::builder()
             .name(mta_data->energy_key)
             .unit(this->energy_unit)
@@ -660,7 +662,7 @@ void PairMetatomic::compute(int eflag, int vflag) {
         // gradients with `check_consistency`, otherwise the model fails with its own error
         auto add_gradient = [&](metatomic::Gradients gradient, const char* name, const char* needed_for) {
             if (!has_gradient(mta_data->capabilities->outputs(), mta_data->energy_key, kind, gradient)) {
-                error->one(FLERR,
+                error->all(FLERR,
                     "the model at '{}' can not compute explicit gradients of '{}' with respect to {}, "
                     "which are needed to compute {}; consider using the 'non_conservative' "
                     "option of pair_style metatomic",
@@ -678,6 +680,22 @@ void PairMetatomic::compute(int eflag, int vflag) {
         }
 
         requested_outputs.push_back(builder.build());
+    }
+
+    // per-atom energies are requested separately, since models do not have to
+    // provide gradients for them
+    if (eflag_atom) {
+        if (!has_output(mta_data->capabilities->outputs(), mta_data->energy_key, metatomic::SampleKind::Atom)) {
+            error->all(FLERR,
+                "the model at '{}' can not compute per-atom '{}', "
+                "which is needed to compute per-atom energies",
+                mta_data->model_path, mta_data->energy_key
+            );
+        }
+
+        requested_outputs.push_back(make_output(
+            mta_data->energy_key, this->energy_unit, metatomic::SampleKind::Atom
+        ));
     }
 
     // we can only check for atoms with high uncertainty with a per-atom output
@@ -744,15 +762,17 @@ void PairMetatomic::compute(int eflag, int vflag) {
         error->one(FLERR, "the model at '{}' returned no outputs", mta_data->model_path);
     }
 
-    // access the outputs by name
-    auto outputs = std::map<std::string, metatensor::TensorMap>();
+    // access the outputs by name and sample kind, the energy can be requested
+    // both per system and per atom
+    auto outputs = std::map<std::pair<std::string, metatomic::SampleKind>, metatensor::TensorMap>();
     for (size_t i=0; i<results.size(); i++) {
-        outputs.emplace(requested_outputs[i].name(), std::move(results[i]));
+        auto key = std::make_pair(requested_outputs[i].name(), requested_outputs[i].sample_kind());
+        outputs.emplace(std::move(key), std::move(results[i]));
     }
 
     const bool is_float32 = (dtype.bits == 32);
 
-    auto uncertainty = outputs.find(mta_data->energy_uq_key);
+    auto uncertainty = outputs.find({mta_data->energy_uq_key, metatomic::SampleKind::Atom});
     if (uncertainty != outputs.end()) {
         auto block = uncertainty->second.block_by_id(0);
         auto values = block_values(block, is_float32);
@@ -790,35 +810,34 @@ void PairMetatomic::compute(int eflag, int vflag) {
         const auto& mta_to_lmp = this->system_adaptor->mta_to_lmp;
 
         // store the energy if requested
-        if (eflag_either) {
-            auto block = outputs.at(mta_data->energy_key).block_by_id(0);
+        if (eflag_atom) {
+            auto block = outputs.at({mta_data->energy_key, metatomic::SampleKind::Atom}).block_by_id(0);
+            auto values = block_values(block, is_float32);
+            auto atoms = block_atoms(block.samples());
+            assert(atoms.size() == values.size());
+
+            for (size_t i=0; i<atoms.size(); i++) {
+                auto atom_i = mta_to_lmp[atoms[i]];
+                eatom[atom_i] += this->scale * values[i];
+            }
+        }
+
+        if (eflag_global) {
+            auto block = outputs.at({mta_data->energy_key, metatomic::SampleKind::System}).block_by_id(0);
             auto values = block_values(block, is_float32);
 
-            // store the energy returned by the model
-            if (eflag_atom) {
-                auto atoms = block_atoms(block.samples());
-                assert(atoms.size() == values.size());
-
-                for (size_t i=0; i<atoms.size(); i++) {
-                    auto atom_i = mta_to_lmp[atoms[i]];
-                    eatom[atom_i] += this->scale * values[i];
-                }
+            auto sum = 0.0;
+            for (auto value: values) {
+                sum += value;
             }
-
-            if (eflag_global) {
-                auto sum = 0.0;
-                for (auto value: values) {
-                    sum += value;
-                }
-                eng_vdwl += this->scale * sum;
-            }
+            eng_vdwl += this->scale * sum;
         }
 
         // store forces: either from the NC output directly, or from the
         // gradient of the energy w.r.t. positions
         auto forces_buffer = std::vector<double>(3 * mta_to_lmp.size(), 0.0);
         if (do_nc_forces) {
-            auto block = outputs.at(mta_data->nc_forces_key).block_by_id(0);
+            auto block = outputs.at({mta_data->nc_forces_key, metatomic::SampleKind::Atom}).block_by_id(0);
             auto values = block_values(block, is_float32);
             auto atoms = block_atoms(block.samples());
 
@@ -829,8 +848,8 @@ void PairMetatomic::compute(int eflag, int vflag) {
             }
         } else if (need_energy_gradient) {
             // the gradient is the opposite of the forces, and the samples can
-            // contain multiple entries for the same atom (e.g. per-atom energies)
-            auto block = outputs.at(mta_data->energy_key).block_by_id(0);
+            // contain multiple entries for the same atom
+            auto block = outputs.at({mta_data->energy_key, metatomic::SampleKind::System}).block_by_id(0);
             auto gradient = block.gradient("positions");
             auto values = block_values(gradient, is_float32);
             auto atoms = block_atoms(gradient.samples());
@@ -849,7 +868,7 @@ void PairMetatomic::compute(int eflag, int vflag) {
             // row-major 3x3 matrix
             auto virial_matrix = std::vector<double>(9, 0.0);
             if (do_nc_stress) {
-                auto block = outputs.at(mta_data->nc_stress_key).block_by_id(0);
+                auto block = outputs.at({mta_data->nc_stress_key, metatomic::SampleKind::System}).block_by_id(0);
                 auto values = block_values(block, is_float32);
 
                 // virial = - stress * volume
@@ -858,7 +877,7 @@ void PairMetatomic::compute(int eflag, int vflag) {
                 }
             } else {
                 // the virial is the opposite of the gradient of the energy w.r.t. strain
-                auto block = outputs.at(mta_data->energy_key).block_by_id(0);
+                auto block = outputs.at({mta_data->energy_key, metatomic::SampleKind::System}).block_by_id(0);
                 auto gradient = block.gradient("strain");
                 auto values = block_values(gradient, is_float32);
 
