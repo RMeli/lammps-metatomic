@@ -174,7 +174,7 @@ PairMetatomic::PairMetatomic(LAMMPS *lmp):
     scale(1.0)
 {
     if (strcmp(update->unit_style, "lj") == 0) {
-        error->one(FLERR, "unsupported units '{}' for pair metatomic ", update->unit_style);
+        error->all(FLERR, "unsupported units '{}' for pair metatomic", update->unit_style);
     }
     this->length_unit = metatomic_unit_map.at("position").at(update->unit_style);
     this->energy_unit = metatomic_unit_map.at("energy").at(update->unit_style);
@@ -203,7 +203,7 @@ PairMetatomic::~PairMetatomic() {
 // called when finding `pair_style metatomic` in the input
 void PairMetatomic::settings(int argc, char ** argv) {
     if (argc == 0) {
-        error->one(FLERR, "expected at least 1 argument to pair_style metatomic, got {}", argc);
+        utils::missing_cmd_args(FLERR, "pair_style metatomic", error);
     }
 
     // pair_style can be used more than once, always start from the defaults
@@ -226,19 +226,19 @@ void PairMetatomic::settings(int argc, char ** argv) {
     for (int i=1; i<argc; i++) {
         if (strcmp(argv[i], "check_consistency") == 0) {
             if (i == argc - 1) {
-                error->one(FLERR, "expected <on/off> after 'check_consistency' in pair_style metatomic, got nothing");
+                utils::missing_cmd_args(FLERR, "pair_style metatomic check_consistency", error);
             } else if (strcmp(argv[i + 1], "on") == 0) {
                 mta_data->check_consistency = true;
             } else if (strcmp(argv[i + 1], "off") == 0) {
                 mta_data->check_consistency = false;
             } else {
-                error->one(FLERR, "expected <on/off> after 'check_consistency' in pair_style metatomic, got '{}'", argv[i + 1]);
+                error->all(FLERR, i + 2, "expected <on/off> after 'check_consistency' in pair_style metatomic, got '{}'", argv[i + 1]);
             }
 
             i += 1;
         } else if (strcmp(argv[i], "non_conservative") == 0) {
             if (i == argc - 1) {
-                error->one(FLERR, "expected <on/off/forces/stress> after 'non_conservative' in pair_style metatomic, got nothing");
+                utils::missing_cmd_args(FLERR, "pair_style metatomic non_conservative", error);
             } else if (strcmp(argv[i + 1], "on") == 0) {
                 mta_data->non_conservative = PairMetatomicData::NonConservativeMode::ON;
             } else if (strcmp(argv[i + 1], "off") == 0) {
@@ -248,31 +248,31 @@ void PairMetatomic::settings(int argc, char ** argv) {
             } else if (strcmp(argv[i + 1], "stress") == 0) {
                 mta_data->non_conservative = PairMetatomicData::NonConservativeMode::STRESS;
             } else {
-                error->one(FLERR, "expected <on/off/forces/stress> after 'non_conservative' in pair_style metatomic, got '{}'", argv[i + 1]);
+                error->all(FLERR, i + 2, "expected <on/off/forces/stress> after 'non_conservative' in pair_style metatomic, got '{}'", argv[i + 1]);
             }
 
             i += 1;
         } else if (strcmp(argv[i], "extensions") == 0) {
             if (i == argc - 1) {
-                error->one(FLERR, "expected <path> after 'extensions' in pair_style metatomic, got nothing");
+                utils::missing_cmd_args(FLERR, "pair_style metatomic extensions", error);
             }
             extensions_directory = argv[i + 1];
             i += 1;
         } else if (strcmp(argv[i], "device") == 0) {
             if (i == argc - 1) {
-                error->one(FLERR, "expected string after 'device' in pair_style metatomic, got nothing");
+                utils::missing_cmd_args(FLERR, "pair_style metatomic device", error);
             }
             requested_device = argv[i + 1];
             i += 1;
         } else if (strcmp(argv[i], "scale") == 0) {
             if (i == argc - 1) {
-                error->one(FLERR, "expected a number after 'scale' in pair_style metatomic, got nothing");
+                utils::missing_cmd_args(FLERR, "pair_style metatomic scale", error);
             }
             this->scale = utils::numeric(FLERR, argv[i + 1], false, lmp);
             i += 1;
         } else if (strcmp(argv[i], "uncertainty_threshold") == 0) {
             if (i == argc - 1) {
-                error->one(FLERR, "expected a number or off after 'uncertainty_threshold' in pair_style metatomic, got nothing");
+                utils::missing_cmd_args(FLERR, "pair_style metatomic uncertainty_threshold", error);
             } else if (strcmp(argv[i + 1], "off") == 0) {
                 do_uncertainty = false;
             } else {
@@ -280,53 +280,57 @@ void PairMetatomic::settings(int argc, char ** argv) {
             }
 
             if (mta_data->uncertainty_threshold <= 0) {
-                error->one(FLERR, "'uncertainty_threshold' in pair_style metatomic must be positive");
+                error->all(FLERR, i + 2, "'uncertainty_threshold' in pair_style metatomic must be positive");
             }
             i += 1;
         } else if (strcmp(argv[i], "variant") == 0) {
             if (i == argc - 1) {
-                error->one(FLERR, "expected a name after 'variant' in pair_style metatomic, got nothing");
+                utils::missing_cmd_args(FLERR, "pair_style metatomic variant", error);
             }
             variant = argv[i + 1];
             i += 1;
         } else if (strcmp(argv[i], "variant/energy") == 0) {
             if (i == argc - 1) {
-                error->one(FLERR, "expected a name or 'off' after 'variant/energy' in pair_style metatomic, got nothing");
+                utils::missing_cmd_args(FLERR, "pair_style metatomic variant/energy", error);
             }
             variant_energy = argv[i + 1];
             i += 1;
         } else if (strcmp(argv[i], "variant/energy_uncertainty") == 0) {
             if (i == argc - 1) {
-                error->one(FLERR, "expected a name or 'off' after 'variant/energy_uncertainty' in pair_style metatomic, got nothing");
+                utils::missing_cmd_args(FLERR, "pair_style metatomic variant/energy_uncertainty", error);
             }
             variant_energy_uq = argv[i + 1];
             i += 1;
         } else if (strcmp(argv[i], "variant/non_conservative_force") == 0) {
             if (i == argc - 1) {
-                error->one(FLERR, "expected a name or 'off' after 'variant/non_conservative_force' in pair_style metatomic, got nothing");
+                utils::missing_cmd_args(FLERR, "pair_style metatomic variant/non_conservative_force", error);
             }
             variant_nc_forces = argv[i + 1];
             i += 1;
         } else if (strcmp(argv[i], "variant/non_conservative_stress") == 0) {
             if (i == argc - 1) {
-                error->one(FLERR, "expected a name or 'off' after 'variant/non_conservative_stress' in pair_style metatomic, got nothing");
+                utils::missing_cmd_args(FLERR, "pair_style metatomic variant/non_conservative_stress", error);
             }
             variant_nc_stress = argv[i + 1];
             i += 1;
         } else if (strcmp(argv[i], "options") == 0) {
             // parse key-alue pairs until next keyword
             i += 1;
+            const int first_option = i;
             while (i < argc && !is_pair_style_metatomic_keyword(argv[i])) {
-                if (i == argc - 1) {
-                    error->one(FLERR, "expected a value after '{}' in pair_style metatomic options", argv[i]);
+                if (i == argc - 1 || is_pair_style_metatomic_keyword(argv[i + 1])) {
+                    error->all(FLERR, i + 1, "expected a value after '{}' in pair_style metatomic options", argv[i]);
                 }
                 model_options[argv[i]] = argv[i + 1];
                 i += 2;
             }
+            if (i == first_option) {
+                utils::missing_cmd_args(FLERR, "pair_style metatomic options", error);
+            }
             // step back to resume from the keyboard
             i -= 1;
         } else {
-            error->one(FLERR, "unexpected argument to pair_style metatomic: '{}'", argv[i]);
+            error->all(FLERR, i + 1, "unexpected argument to pair_style metatomic: '{}'", argv[i]);
         }
     }
 
@@ -345,7 +349,7 @@ void PairMetatomic::settings(int argc, char ** argv) {
     try {
         mta_data->energy_key = pick_output("energy", outputs, v_energy);
     } catch (std::exception& e) {
-        error->one(FLERR, e.what());
+        error->all(FLERR, "{}", e.what());
     }
 
     // Handle energy_uncertainty variant
@@ -364,7 +368,7 @@ void PairMetatomic::settings(int argc, char ** argv) {
             try {
                 mta_data->energy_uq_key = pick_output("energy_uncertainty", outputs, v_energy_uq);
             } catch (std::exception& e) {
-                error->one(FLERR, e.what());
+                error->all(FLERR, "{}", e.what());
             }
 
             // TODO: maybe if there is a global uncertainty output we should use
@@ -387,13 +391,13 @@ void PairMetatomic::settings(int argc, char ** argv) {
 
     // Warn if the user set an explicit variant for an output that the chosen
     // mode does not use.
-    if (user_set_forces && nc_mode != NCMode::ON && nc_mode != NCMode::FORCES) {
+    if (comm->me == 0 && user_set_forces && nc_mode != NCMode::ON && nc_mode != NCMode::FORCES) {
         error->warning(FLERR,
             "'variant/non_conservative_force' was set but the current 'non_conservative' mode "
             "does not use non-conservative forces; the variant will be ignored."
         );
     }
-    if (user_set_stress && nc_mode != NCMode::ON && nc_mode != NCMode::STRESS) {
+    if (comm->me == 0 && user_set_stress && nc_mode != NCMode::ON && nc_mode != NCMode::STRESS) {
         error->warning(FLERR,
             "'variant/non_conservative_stress' was set but the current 'non_conservative' mode "
             "does not use non-conservative stress; the variant will be ignored."
@@ -405,7 +409,7 @@ void PairMetatomic::settings(int argc, char ** argv) {
         bool forces_none = !normalize_variant(variant_nc_forces).has_value();
         bool stress_none = !normalize_variant(variant_nc_stress).has_value();
         if (forces_none != stress_none) {
-            error->one(FLERR,
+            error->all(FLERR,
                 "if both 'variant/non_conservative_stress' and "
                 "'variant/non_conservative_force' are present with 'non_conservative on', "
                 "they must either both be 'off' or both not 'off'");
@@ -417,7 +421,7 @@ void PairMetatomic::settings(int argc, char ** argv) {
         try {
             mta_data->nc_forces_key = pick_output("non_conservative_force", outputs, v_nc_forces);
         } catch (std::exception& e) {
-            error->one(FLERR,
+            error->all(FLERR,
                 "{}\nFailed to select 'non_conservative_force' output. "
                 "If the model does not support non-conservative forces, use "
                 "'non_conservative stress' or 'non_conservative off'. "
@@ -428,7 +432,7 @@ void PairMetatomic::settings(int argc, char ** argv) {
         }
 
         if (!has_output(outputs, mta_data->nc_forces_key, metatomic::SampleKind::Atom)) {
-            error->one(FLERR,
+            error->all(FLERR,
                 "the '{}' output of the model at '{}' "
                 "can not produce per-atom output, we can not enable non_conservative simulations",
                 mta_data->nc_forces_key, model_path
@@ -441,7 +445,7 @@ void PairMetatomic::settings(int argc, char ** argv) {
         try {
             mta_data->nc_stress_key = pick_output("non_conservative_stress", outputs, v_nc_stress);
         } catch (std::exception& e) {
-            error->one(FLERR,
+            error->all(FLERR,
                 "{}\nFailed to select 'non_conservative_stress' output. "
                 "If the model does not support non-conservative stress, use "
                 "'non_conservative forces' or 'non_conservative off'. "
@@ -458,18 +462,6 @@ void PairMetatomic::settings(int argc, char ** argv) {
                 mta_data->nc_stress_key, model_path
             );
         }
-    }
-
-    // Check that the model has the required outputs
-    const auto& outputs_vec = outputs;
-    auto energy_output = std::find_if(outputs_vec.begin(), outputs_vec.end(),
-        [&](const metatomic::Quantity& q) { return q.name() == mta_data->energy_key; });
-    if (energy_output == outputs_vec.end()) {
-        lmp->error->one(FLERR,
-            "the model at '{}' does not have an '{}' output, "
-            "we can not use it with pair_style metatomic.",
-            model_path, mta_data->energy_key
-        );
     }
 
     // Check the user-requested device against the model's supported devices;
@@ -523,11 +515,11 @@ double PairMetatomic::init_one(int, int) {
 // called on pair_coeff
 void PairMetatomic::coeff(int argc, char ** argv) {
     if (argc < 3 || strcmp(argv[0], "*") != 0 || strcmp(argv[1], "*") != 0) {
-        error->one(FLERR, "invalid pair_coeff, expected `pair_coeff * * <list of types>`");
+        error->all(FLERR, "invalid pair_coeff, expected `pair_coeff * * <list of types>`");
     }
 
     if (atom->ntypes != argc - 2) {
-        error->one(FLERR,
+        error->all(FLERR,
             "invalid pair_coeff, expected `pair_coeff * * <list of types>` with {} types",
             atom->ntypes
         );
@@ -538,7 +530,7 @@ void PairMetatomic::coeff(int argc, char ** argv) {
     }
 
     for (int lammps_type=1; lammps_type<argc - 1; lammps_type++) {
-        int type = utils::inumeric(FLERR, argv[lammps_type + 1], true, lmp);
+        int type = utils::inumeric(FLERR, argv[lammps_type + 1], false, lmp);
         type_mapping[lammps_type] = type;
     }
 
@@ -561,7 +553,7 @@ void PairMetatomic::init_style() {
     // gradient of a local descriptor w.r.t. domain ghosts (periodic images
     // ghosts are handled separately).
     if (force->newton_pair != 1) {
-        error->one(FLERR, "Pair style metatomic requires newton pair on");
+        error->all(FLERR, "Pair style metatomic requires newton pair on");
     }
 
     // atom IDs are used to identify the periodic images of the local atoms
@@ -599,7 +591,7 @@ void PairMetatomic::init_style() {
     mta_data->resolve_max_cutoff(lmp);
 
     if (!std::isfinite(mta_data->max_cutoff)) {
-        error->one(FLERR,
+        error->all(FLERR,
             "the largest cutoff of this model is infinite, "
             "we can't compute the corresponding neighbor list"
         );
