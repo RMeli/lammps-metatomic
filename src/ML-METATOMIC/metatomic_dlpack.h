@@ -41,6 +41,8 @@
 #include <cstring>
 #include <initializer_list>
 #include <memory>
+#include <string>
+#include <type_traits>
 #include <vector>
 
 #include <metatensor/dlpack/dlpack.h>
@@ -51,6 +53,21 @@ namespace LAMMPS_NS {
 namespace mta {
 
 namespace details {
+
+/// DLDataType matching the C++ type T
+template <typename T>
+DLDataType dtype_of()
+{
+    static_assert(std::is_same_v<T, float> || std::is_same_v<T, double> ||
+                  std::is_same_v<T, int32_t> || std::is_same_v<T, bool>,
+                  "unsupported data type");
+
+    auto code = kDLInt;
+    if (std::is_floating_point_v<T>) code = kDLFloat;
+    if (std::is_same_v<T, bool>) code = kDLBool;
+
+    return DLDataType{static_cast<uint8_t>(code), static_cast<uint8_t>(8 * sizeof(T)), 1};
+}
 
 /// DLPack metadata for one view.
 struct ViewCtx {
@@ -89,7 +106,7 @@ DLManagedTensorVersioned *make_view(T *data, const std::vector<uintptr_t> &shape
 
     auto &tensor = managed->dl_tensor;
     tensor.device = DLDevice{kDLCPU, 0};
-    tensor.dtype = metatensor::details::dtype_of<T>(); // TODO RM: Do not depend on metatensor implementation details?
+    tensor.dtype = dtype_of<T>();
     tensor.ndim = static_cast<int32_t>(ndim);
     tensor.byte_offset = 0;
     tensor.data = const_cast<void *>(static_cast<const void *>(data));
@@ -132,16 +149,19 @@ public:
 
     mts_data_origin_t origin() const override
     {
-        mts_data_origin_t origin = 0;
-        mts_register_data_origin("LAMMPS_NS::mta::LmpDataArray", &origin);
+        // register the origin on the first call only
+        static const auto origin = []() {
+            mts_data_origin_t id = 0;
+            mts_register_data_origin("LAMMPS_NS::mta::LmpDataArray", &id);
+            return id;
+        }();
         return origin;
     }
 
     // TODO: Expand to GPU devices for Kokkos arrays
     DLDevice device() const override { return DLDevice{kDLCPU, 0}; }
 
-    // TODO RM: Do not depend on metatensor details?
-    DLDataType dtype() const override { return metatensor::details::dtype_of<T>(); }
+    DLDataType dtype() const override { return details::dtype_of<T>(); }
 
     /// Get a DLPack representation of this array
     DLManagedTensorVersioned *as_dlpack(DLDevice device, const int64_t *stream,
@@ -200,8 +220,8 @@ public:
         if (dl.dtype.lanes != 1) {
             throw metatensor::Error("LmpDataArray::from_dlpack only supports lanes == 1");
         }
-        // TODO RM: Do not depend on metatensor details?
-        if (!metatensor::details::dlpack_dtype_matches<T>(dl.dtype)) {
+        const auto expected = details::dtype_of<T>();
+        if (dl.dtype.code != expected.code || dl.dtype.bits != expected.bits) {
             throw metatensor::Error("dtype mismatch in LmpDataArray::from_dlpack");
         }
 
@@ -280,29 +300,6 @@ public:
     void move_data(const DataArrayBase & /*input*/, std::vector<mts_data_movement_t> /*moves*/) override
     {
         throw metatensor::Error("move_data is not supported for LmpDataArray views");
-    }
-
-    metatensor::NDArray<T> view() const
-    {
-        return metatensor::NDArray<T>(data_, shape_);
-    }
-
-    metatensor::NDArray<T> view() { return metatensor::NDArray<T>(data_, shape_); }
-
-    /// Extract a reference to a LmpDataArray out of an mts_array_t.
-    /// This function fails if the mts_array_t is not a LmpDataArray.
-    static LmpDataArray &from_mts_array(metatensor::MtsArray &array)
-    {
-        auto origin = array.origin();
-
-        std::array<char, 64> buffer = {0};
-        auto status = mts_get_data_origin(origin, buffer.data(), buffer.size());
-        if (status != MTS_SUCCESS || std::string(buffer.data()) != "LAMMPS_NS::mta::LmpDataArray") {
-            throw metatensor::Error("this array is not a LAMMPS_NS::mta::LmpDataArray");
-        }
-
-        auto *base = static_cast<DataArrayBase *>(array.as_mts_array_t().ptr);
-        return dynamic_cast<LmpDataArray &>(*base);
     }
 
 private:
