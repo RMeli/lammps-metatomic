@@ -21,21 +21,20 @@
 
 /// DLPack wrappers for LAMMPS data structures.
 ///
-/// The wrappers create *views* over memory that stays owned (and eventually
-/// freed) by LAMMPS through the Memory class. The following invariants must
-/// hold for the views to stay valid:
+/// The wrappers create *views* over memory owned by the caller, either through
+/// the LAMMPS Memory class or a standard container. The following invariants
+/// must hold for the views to stay valid:
 ///
-/// 1. LAMMPS buffers must outlive every object consuming their views
-///    (metatensor Labels, TensorBlock, metatomic System). This is the case
-///    when the buffers are members of classes persisting across MD steps
-///    while the consuming objects only live for the duration of one step.
+/// 1. Buffers must outlive every object consuming their views (metatensor
+///    Labels, TensorBlock, metatomic System). This is the case when the buffers
+///    are members of classes persisting across MD steps while the consuming
+///    objects only live for the duration of one step.
 /// 2. Views must be rebuilt whenever the underlying buffer may have moved
-///    (e.g. after a call to Memory::grow). Building a view is cheap: a few
-///    dozen bytes of heap allocation.
+///    (e.g. after it was resized). Building a view is cheap: a few dozen bytes
+///    of heap allocation.
 ///
 /// The wrappers never free the data: the deleter of a view releases the
-/// DLPack metadata (shape, strides, DLManagedTensorVersioned) only. The
-/// single owner of the data remains the LAMMPS allocation.
+/// DLPack metadata (shape, strides, DLManagedTensorVersioned) only.
 
 #include <cstdint>
 #include <cstring>

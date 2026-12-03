@@ -26,7 +26,6 @@
 #include "domain.h"
 #include "error.h"
 #include "update.h"
-#include "memory.h"
 
 #include "neighbor.h"
 #include "neigh_list.h"
@@ -40,32 +39,10 @@
 
 using namespace LAMMPS_NS;
 
-// TODO RM
-constexpr DLDataType kDLFloat32{kDLFloat, 32, 1}; // float, 32 bits, non-vectorized
-constexpr DLDataType kDLFloat64{kDLFloat, 64, 1}; // float, 64 bits, non-vectorized
-
 MetatomicSystemAdaptor::MetatomicSystemAdaptor(LAMMPS *lmp, MetatomicSystemOptions options):
     Pointers(lmp),
     options_(std::move(options))
-{
-    this->strain_buffer_ = memory->create(this->strain_buffer_, 9, "metatomic:strain");
-    for(int i = 0; i < 3; i++){
-        for(int j = 0; j < 3; j++){
-            this->strain_buffer_[i*3+j] = (i==j) ? 1.0 : 0.0;
-        }
-    }
-    this->strain = mta::dlpack_view(this->strain_buffer_, {3, 3});
-    this->atomic_types_ = mta::dlpack_view(this->atomic_types_buffer_, {0});
-}
-
-MetatomicSystemAdaptor::~MetatomicSystemAdaptor() {
-    memory->destroy(this->strain_buffer_);
-    memory->destroy(this->atomic_types_buffer_);
-    memory->destroy(this->positions_buffer_);
-    this->strain_buffer_ = nullptr;
-    this->atomic_types_buffer_ = nullptr;
-    this->positions_buffer_ = nullptr;
-}
+{}
 
 void MetatomicSystemAdaptor::add_nl_request(double cutoff, const metatomic::PairListOptions& request) {
     if (cutoff > options_.interaction_range) {
@@ -312,7 +289,6 @@ void MetatomicSystemAdaptor::guess_periodic_ghosts() {
 void MetatomicSystemAdaptor::setup_neighbors(metatomic::System& system, NeighList *list) {
     auto _ = MetatomicTimer("converting neighbors list");
     auto dtype = system.positions()->dl_tensor.dtype;
-    auto device = system.types()->dl_tensor.device;
 
     double** x = atom->x;
 
@@ -485,8 +461,6 @@ void MetatomicSystemAdaptor::setup_neighbors(metatomic::System& system, NeighLis
             metatensor::Labels({"distance"}, {{0}})
         );
 
-        // TODO RM
-        //metatomic_torch::register_autograd_neighbors(system, neighbors, options_.check_consistency);
         system.add_pairs(nl.options, std::move(neighbors));
     }
 }
@@ -525,7 +499,6 @@ static void add_input(
 
 metatomic::System MetatomicSystemAdaptor::system_from_lmp(
     NeighList* list,
-    bool do_virial,
     DLDataType dtype,
     const std::map<std::string, metatomic::Quantity>& requested_inputs
 ) {
@@ -535,7 +508,7 @@ metatomic::System MetatomicSystemAdaptor::system_from_lmp(
     auto total_n_atoms = atom->nlocal + atom->nghost;
 
     // atomic types for all atoms (local + ghost), indexed by LAMMPS atom id
-    memory->grow(atomic_types_buffer_, total_n_atoms, "metatomic:atomic_types");
+    atomic_types_buffer_.resize(total_n_atoms);
     for (int i=0; i<total_n_atoms; i++) {
         atomic_types_buffer_[i] = options_.types_mapping[atom->type[i]];
     }
@@ -546,7 +519,7 @@ metatomic::System MetatomicSystemAdaptor::system_from_lmp(
     // gather the positions and atomic types of the atoms included in the
     // metatomic system (i.e. dropping periodic-image duplicates)
     auto n_system_atoms = static_cast<int>(mta_to_lmp.size());
-    memory->grow(positions_buffer_, 3 * n_system_atoms, "metatomic:positions");
+    positions_buffer_.resize(3 * n_system_atoms);
     for (int i=0; i<n_system_atoms; i++) {
         auto j = mta_to_lmp[i];
         positions_buffer_[3*i]   = x[j][0];
@@ -558,11 +531,6 @@ metatomic::System MetatomicSystemAdaptor::system_from_lmp(
     for (int i=0; i<n_system_atoms; i++) {
         atomic_types_buffer_[i] = atomic_types_buffer_[mta_to_lmp[i]];
     }
-
-    // views over the LAMMPS-owned double buffers; these keep the LAMMPS data
-    // (before any dtype conversion) for gradient computations
-    this->positions = mta::dlpack_view(positions_buffer_, {n_system_atoms, 3});
-    this->atomic_types_ = mta::dlpack_view(atomic_types_buffer_, {n_system_atoms});
 
     // cell matrix of the simulation box, row-major 3x3 with the cell vectors
     // as rows: a = (xprd, 0, 0), b = (xy, yprd, 0), c = (xz, yz, zprd)
@@ -601,25 +569,22 @@ metatomic::System MetatomicSystemAdaptor::system_from_lmp(
     metatomic::DLPackTensor cell_tensor = mta::dlpack_view(cell_buffer_, {3, 3});
     metatomic::DLPackTensor pbc_tensor = mta::dlpack_view(pbc_buffer_, {3});
     if (dtype.code == kDLFloat && dtype.bits == 64 && dtype.lanes == 1) {
-        types_tensor = mta::dlpack_view(atomic_types_buffer_, {n_system_atoms});
-        positions_tensor = mta::dlpack_view(positions_buffer_, {n_system_atoms, 3});
+        types_tensor = mta::dlpack_view(atomic_types_buffer_.data(), {n_system_atoms});
+        positions_tensor = mta::dlpack_view(positions_buffer_.data(), {n_system_atoms, 3});
     } else if (dtype.code == kDLFloat && dtype.bits == 32 && dtype.lanes == 1) {
-        memory->grow(positions_f32_buffer_, 3 * n_system_atoms, "metatomic:positions_f32");
+        positions_f32_buffer_.resize(3 * n_system_atoms);
         for (int i=0; i<3*n_system_atoms; i++) {
             positions_f32_buffer_[i] = static_cast<float>(positions_buffer_[i]);
         }
         for (int i=0; i<9; i++) {
             cell_f32_buffer_[i] = static_cast<float>(cell_buffer_[i]);
         }
-        types_tensor = mta::dlpack_view(atomic_types_buffer_, {n_system_atoms});
-        positions_tensor = mta::dlpack_view(positions_f32_buffer_, {n_system_atoms, 3});
+        types_tensor = mta::dlpack_view(atomic_types_buffer_.data(), {n_system_atoms});
+        positions_tensor = mta::dlpack_view(positions_f32_buffer_.data(), {n_system_atoms, 3});
         cell_tensor = mta::dlpack_view(cell_f32_buffer_, {3, 3});
     } else {
         error->one(FLERR, "invalid dtype, this is a bug");
     }
-
-    // TODO RM
-    (void) do_virial;
 
     auto system = metatomic::System(
         metatomic_unit_map.at("position").at(update->unit_style),

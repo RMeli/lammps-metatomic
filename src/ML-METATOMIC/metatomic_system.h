@@ -39,8 +39,6 @@ struct MetatomicSystemOptions {
     double interaction_range;
     // should we run extra checks on the neighbor lists?
     bool check_consistency;
-    // should the positions and strain require grad?
-    bool requires_grad;
 };
 
 // data for metatomic neighbors lists
@@ -66,7 +64,7 @@ class MetatomicSystemAdaptor : public Pointers {
 public:
     MetatomicSystemAdaptor(LAMMPS *lmp, MetatomicSystemOptions options);
 
-    virtual ~MetatomicSystemAdaptor();
+    virtual ~MetatomicSystemAdaptor() = default;
 
     virtual void add_nl_request(
         double cutoff, const metatomic::PairListOptions& request
@@ -79,20 +77,12 @@ public:
     // responsible for moving it to/from the GPU if it runs on one.
     virtual metatomic::System system_from_lmp(
         NeighList* list,
-        bool do_virial,
         DLDataType dtype,
         const std::map<std::string, metatomic::Quantity>& requested_inputs
     );
 
     // Add masses, momenta or velocities as extra data to this system
     virtual void add_requested_input(metatomic::System& system, const std::string& name);
-
-    // Explicit strain for virial calculations. This uses the same dtype/device
-    // as LAMMPS data (positions, …)
-    metatomic::DLPackTensor strain;
-    // keep the positions as coming from LAMMPS (before any dtype/device
-    // conversion) to access its gradient
-    metatomic::DLPackTensor positions;
 
     // LAMMPS atom id for all atoms in the metatomic system.
     std::vector<int> mta_to_lmp;
@@ -110,19 +100,12 @@ public:
 
     // allocations caches for all the NL requested by the model
     std::vector<MetatomicNeighborsData> nl_requests_;
-    // allocation cache for the atomic types in the system
-    metatomic::DLPackTensor atomic_types_;
-    int32_t* atomic_types_buffer_ = nullptr;
-    int atomic_types_capacity_ = 0;
+    // atomic types of the atoms included in the metatomic system
+    std::vector<int32_t> atomic_types_buffer_;
 
-    // LAMMPS strain buffer
-    double* strain_buffer_ = nullptr;
-
-    // LAMMPS-owned buffer for the gathered positions of the atoms included in
-    // the metatomic system (i.e. after dropping periodic-image duplicates),
-    // used to create the `positions` view. Grown with LAMMPS Memory as needed.
-    double* positions_buffer_ = nullptr;
-    int positions_buffer_capacity_ = 0;
+    // gathered positions of the atoms included in the metatomic system (i.e.
+    // after dropping periodic-image duplicates)
+    std::vector<double> positions_buffer_;
 
     // cell matrix of the metatomic system, row-major 3x3
     double cell_buffer_[9] = {0};
@@ -130,9 +113,8 @@ public:
     bool pbc_buffer_[3] = {false, false, false};
 
     // float32 staging buffers for the system positions and cell, used when the
-    // model requested float32 data (LAMMPS data is float64). These are
-    // LAMMPS-Memory-owned and grown as needed.
-    float* positions_f32_buffer_ = nullptr;
+    // model requested float32 data (LAMMPS data is float64)
+    std::vector<float> positions_f32_buffer_;
     float cell_f32_buffer_[9] = {0};
 
     // Original atom id for all atoms in the LAMMPS system.
@@ -154,10 +136,6 @@ public:
     // atoms. When there are multiple periodic images of the same atom, only one
     // will be included here.
     std::unordered_map<tagint, int> ghost_atoms_tags_;
-
-    // TODO: should we use LAMMPS allocations/deallocation facilities for the
-    // allocation caches? If we don't, should we report memory usage from the
-    // allocations caches to LAMMPS one way or another?
 };
 
 }    // namespace LAMMPS_NS
